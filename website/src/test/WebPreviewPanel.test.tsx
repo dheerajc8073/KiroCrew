@@ -5,6 +5,7 @@ import { screen, fireEvent, act, waitFor } from '@testing-library/react'
 import { renderWithProviders } from './helpers'
 import { LocalOverlayRoot } from '../components/overlayRoot'
 import { noteEscapeStoppedSpeech } from '../utils/speechStopKey'
+import { setFoldCompanionShown } from '../lib/foldCompanion'
 import WebPreviewPanel, { normalizeUrl, setSessionPreviewUrl, setSessionPreviewPending, isolatePreviewHost, isDashboardOrigin, withCacheBuster, httpEmbedRefusal, isPotentiallyTrustworthyHost } from '../components/WebPreviewPanel'
 
 // The crop button is gated on snip support (getDisplayMedia). Force it on so
@@ -202,6 +203,56 @@ describe('WebPreviewPanel', () => {
     // Quick-pick buttons are type=button so a valid draft in the URL field
     // can't be overridden by a stray form submission.
     expect((screen.getByText('localhost:5173').closest('button') as HTMLButtonElement).getAttribute('type')).toBe('button')
+  })
+
+  it('beside a fold, where the segment sets the panel width, keeps the expand toggle in its slot, locked, naming why', async () => {
+    const reason = 'Preview fills its half while the screen is folded'
+    await renderPanel(<WebPreviewPanel sessionKey="sess-1" />)
+    const input = screen.getByLabelText('Preview URL')
+    fireEvent.change(input, { target: { value: 'localhost:8080' } })
+    // The submit starts the liveness probe; its resolved fetch updates state, so it lands inside act.
+    await act(async () => { fireEvent.submit(input.closest('form') as HTMLFormElement) })
+    expect(screen.getByRole('button', { name: 'Expand preview' })).not.toHaveAttribute('aria-disabled')
+    expect(screen.queryByRole('button', { name: reason })).toBeNull()
+    try {
+      act(() => { setFoldCompanionShown(true) })
+      const locked = screen.getByRole('button', { name: reason })
+      expect(locked).toHaveAttribute('aria-disabled', 'true')
+      expect(locked).toHaveAttribute('title', reason)
+      expect(screen.queryByTestId('preview-expand-lock-note')).toBeNull()
+      fireEvent.click(locked)
+      // A tap shows the reason, as the rail's locked toggle does (useLockNote): touch has no hover.
+      expect(screen.getByTestId('preview-expand-lock-note')).toHaveTextContent(reason)
+      expect(screen.queryByRole('button', { name: 'Collapse' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Expand preview' })).toBeNull()
+    } finally {
+      act(() => { setFoldCompanionShown(false) })
+    }
+  })
+
+  it('a preview already expanded when the fold layout appears keeps its Collapse control', async () => {
+    try {
+      await renderPanel(<WebPreviewPanel sessionKey="sess-1" />)
+      const input = screen.getByLabelText('Preview URL')
+      fireEvent.change(input, { target: { value: 'localhost:8080' } })
+      // The submit starts the liveness probe; its resolved fetch updates state, so it lands inside act.
+      await act(async () => { fireEvent.submit(input.closest('form') as HTMLFormElement) })
+      fireEvent.click(screen.getByRole('button', { name: 'Expand preview' }))
+      expect(screen.getByRole('button', { name: 'Collapse', pressed: true })).toBeInTheDocument()
+      act(() => { setFoldCompanionShown(true) })
+      expect(screen.getByRole('button', { name: 'Collapse', pressed: true })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Expand preview' })).toBeNull()
+    } finally {
+      act(() => { setFoldCompanionShown(false) })
+    }
+  })
+
+  it('offers the expand toggle without a fold', async () => {
+    await renderPanel(<WebPreviewPanel sessionKey="sess-1" />)
+    const input = screen.getByLabelText('Preview URL')
+    fireEvent.change(input, { target: { value: 'localhost:8080' } })
+    await act(async () => { fireEvent.submit(input.closest('form') as HTMLFormElement) })
+    expect(screen.getByRole('button', { name: 'Expand preview' })).toBeInTheDocument()
   })
 
   it('loads a typed URL into the iframe (normalizing scheme + isolating host) on submit', async () => {

@@ -71,9 +71,16 @@ export function usePointerDrag(opts: PointerDragOptions) {
   // event can still be heard.
   const fallback = useRef<{ pointerId: number, dispose: () => void } | null>(null)
 
+  // The element the drag started on can leave the document while the owner
+  // stays mounted (a fold drops the side panel's resize handle). Removed, it
+  // hears nothing again, capture or not, so the removal itself ends the drag.
+  const detachWatch = useRef<MutationObserver | null>(null)
+
   const disarmFallback = useCallback(() => {
     fallback.current?.dispose()
     fallback.current = null
+    detachWatch.current?.disconnect()
+    detachWatch.current = null
   }, [])
 
   // Stable identity for the window fallback (armed in onPointerDown) without
@@ -118,6 +125,13 @@ export function usePointerDrag(opts: PointerDragOptions) {
           window.removeEventListener('pointercancel', onWindowEnd)
         },
       }
+    }
+    if (typeof MutationObserver !== 'undefined') {
+      const watch = new MutationObserver(() => {
+        if (!el.isConnected) endRef.current({ type: 'detached', pointerId: e.pointerId } as unknown as PointerEvent)
+      })
+      watch.observe(document, { childList: true, subtree: true })
+      detachWatch.current = watch
     }
     optsRef.current.onStart?.(e)
     if (s.committed) {

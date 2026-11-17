@@ -3948,6 +3948,7 @@
     "webPreviewPanel": {
       "exit_expanded_preview": "Collapse",
       "expand_preview": "Expand preview",
+      "preview_fills_half_while_folded": "Preview fills its half while the screen is folded",
       "expand_preview_hide_nav_sessions": "Expand (hide nav and sessions)",
       "responsive_desktop": "Responsive (desktop)",
       "can_t_preview_this_dashboard_here": "Can't preview this dashboard here",

@@ -398,3 +398,24 @@ describe('usePointerDrag capture-acquisition failure', () => {
     expect(removed.length).toBeGreaterThanOrEqual(2)
   })
 })
+
+describe('usePointerDrag when the handle leaves the document mid-drag', () => {
+  function Owner({ show, ...props }: PointerDragOptions & { show: boolean }) {
+    // The drag's owner stays mounted (as useSidePanelSize does); only the handle goes.
+    const drag = usePointerDrag(props)
+    return <div>{show && <div data-testid="drag-handle" {...drag} />}</div>
+  }
+
+  it('regression pin for GPT finding F1 on 6e58e6ea54: a resizer whose handle is removed mid-drag ends the drag at its last position', async () => {
+    const onEnd = vi.fn()
+    const { getByTestId, rerender } = render(<Owner show onMove={() => {}} onEnd={onEnd} threshold={0} />)
+    const handle = getByTestId('drag-handle')
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 100, clientY: 10 })
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 140, clientY: 10 })
+    rerender(<Owner show={false} onMove={() => {}} onEnd={onEnd} threshold={0} />)
+    // The observer reports the removal in a microtask.
+    await Promise.resolve()
+    expect(onEnd).toHaveBeenCalledTimes(1)
+    expect(onEnd.mock.calls[0][0]).toMatchObject({ dx: 40, x: 140, committed: true })
+  })
+})
