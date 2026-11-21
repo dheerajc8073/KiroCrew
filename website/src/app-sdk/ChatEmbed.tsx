@@ -98,6 +98,7 @@ import { retireSendTail, sendTailProof, hostProofBaseline, calmLineHolds, isOwnU
 import { embedReadPath, isEmbedCursor, mergeEmbedRead, type EmbedCursor } from './embedIncrementalRead'
 import { useSlotPush } from './slotPush'
 import { useEmbedSlotRead } from './embedSlotRead'
+import { useEmbedReadReport, type ChatEmbedRead } from './embedReadReport'
 import type { ChatMessage } from '../types'
 import type { ChatEmbedHideKey } from './chatEmbedHide'
 import type { MessageRenderer } from './messageRenderers'
@@ -231,7 +232,17 @@ export interface ChatEmbedProps {
    * Omitted, only the built-in prose tags wrap.
    */
   proseFences?: readonly string[]
+  /**
+   * Called once for each read of the slot that lands, from a push signal or a
+   * poll, and never for a failed read. `at` is when the read landed (epoch ms,
+   * the query's `dataUpdatedAt`); `running` is the read's own running flag. A
+   * page this embed shows from cache on mount reports that page's own, older
+   * `at`. A host uses it to hold a card until a read newer than the moment it opened.
+   */
+  onRead?: (read: ChatEmbedRead) => void
 }
+
+export type { ChatEmbedRead }
 
 /** Stable empty transcript. A fresh `[]` fallback would be a new identity on every
  *  render, so `deriveFollowUpOptions` below would re-run (and hand FollowUpBar a new
@@ -445,6 +456,7 @@ function ChatEmbed({
   hide,
   renderers,
   proseFences,
+  onRead,
 }: ChatEmbedProps) {
   const api = useAppApi()
   const hidden = (key: ChatEmbedHideKey) => hide?.includes(key) === true
@@ -616,6 +628,8 @@ function ChatEmbed({
   }, [slotPush, slotKey, queryClient])
   // The host tab coming back sends the read held while it was hidden.
   useEffect(() => { if (hostActive) flushHiddenRef.current() }, [hostActive])
+
+  useEmbedReadReport({ slotKey, limit, data: slotData, isPlaceholderData, dataUpdatedAt }, onRead)
 
   // The last SETTLED page for this slot. A placeholder covers the in-flight
   // window of a widen, but a REJECTED widen leaves the wider key with no data
