@@ -5096,7 +5096,7 @@ Slack settings API they are registered in the dashboard route block (NOT
 - `PUT /api/telegram/config` — requires a direct-local request (same gate as
   the Slack save); remote gets 403. Validate-first/commit-last. Pasted tokens
   are shape-checked (`<bot_id>:<secret>`) and verified against Telegram
-  `getMe` (through the same `_api_base` resolver and forward-proxy rule the Telegram client uses, the proxy bypassed for a loopback base, with redirects refused) before storage; rejection returns 400 and writes nothing, network
+  `getMe` (through `_api_base` and `_proxy_for_url`, as the Telegram client does, the proxy bypassed for a loopback base or a `NO_PROXY` host, with redirects refused) before storage; rejection returns 400 and writes nothing, network
   failure saves with `verify_warning`. `bot_token_clear` must be a strict
   boolean. The secret lands in `config_dir/.env` as `TELEGRAM_BOT_TOKEN` via
   the same atomic 0600 write, and `os.environ` is synced afterward. Setting
@@ -5275,9 +5275,10 @@ value from a mistaken or coerced `config set` would otherwise POST the token
 wherever it named. An
 outbound proxy belongs in `HTTPS_PROXY`, which the client honours separately. The
 Discord, Webex and WeCom channel clients pick their one proxy with
-`kiro_crew.http_proxy.env_or_system_proxy`: the first set `HTTPS_PROXY`,
-`HTTP_PROXY` or `ALL_PROXY` (upper then lower case), else the OS proxy settings
-(Windows registry, macOS System Settings). That OS read blocks, so the gateway
+`kiro_crew.http_proxy.env_or_system_proxy`: with a proxy variable beyond
+`NO_PROXY` set, the environment's https, then http, then all entry as the stdlib
+maps it (lowercase over uppercase); otherwise the OS proxy settings (Windows
+registry, macOS System Settings), skipping an entry the client cannot use. That OS read blocks, so the gateway
 startups, the dashboard credential checks and the Discord intent probe run it in
 `asyncio.to_thread` and pass the result in, `""` for "connect directly". The
 channel clients' own requests and WebSockets check their
@@ -6261,9 +6262,10 @@ so an over-budget activity delivers its head instead of dying as a Connector 413
 
 **Proxy.** The token request, the Connector send and the dashboard's credential
 check (`_validate_teams_app_credentials` in `dashboard/messaging_api/teams_settings.py`)
-each pass `proxy=kiro_crew.http_proxy.resolve_proxy(url)`, so all three take one
-route: the HTTPS (else HTTP) proxy that `urllib.request.getproxies()` reports, unless
-the host is bypassed, and direct when none is set. The sessions keep
+each pass `proxy=await kiro_crew.http_proxy.resolve_proxy_off_loop(url)`, so all three take one
+route: the proxy `http_proxy.env_or_system_proxy` picks (environment https, http
+or all entry, else the OS settings), unless the host is bypassed, and direct when
+none is set. The sessions keep
 aiohttp's default `trust_env=False`, so `~/.netrc` is never read. Attachment downloads are excluded on purpose. They dial the address
 `_VettedResolver` pinned after the SSRF vet, and a proxy would resolve the host
 itself, so that pin would never be consulted.
