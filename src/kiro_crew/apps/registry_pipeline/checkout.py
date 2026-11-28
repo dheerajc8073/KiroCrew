@@ -682,7 +682,7 @@ async def _git_fetch_ref(
                 "--quiet",
                 "-B",
                 checkout_branch,
-                f"origin/{checkout_branch}",
+                f"refs/remotes/origin/{checkout_branch}",
             ]
         else:
             checkout_cmd = ["git", "checkout", "--quiet", "--detach", "FETCH_HEAD"]
@@ -704,7 +704,7 @@ async def _git_fetch_ref(
                     "git",
                     "branch",
                     "--set-upstream-to",
-                    f"origin/{checkout_branch}",
+                    f"refs/remotes/origin/{checkout_branch}",
                     checkout_branch,
                 ],
                 cwd=dest,

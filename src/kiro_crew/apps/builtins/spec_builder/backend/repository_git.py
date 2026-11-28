@@ -167,7 +167,10 @@ async def _repo_info(path: str) -> dict:
     # that still uses it, so the inclusive-language rule is suppressed here the
     # same way security.py suppresses it for the protected-branch patterns.
     base = ""
-    for cand in ("origin/main", "origin/master"):  # wokeignore:rule=master
+    for cand in (
+        "refs/remotes/origin/main",
+        "refs/remotes/origin/master",  # wokeignore:rule=master
+    ):
         rc2, _, _ = await _git(root, "rev-parse", "--verify", "--quiet", cand)
         if rc2 == 0:
             base = cand
