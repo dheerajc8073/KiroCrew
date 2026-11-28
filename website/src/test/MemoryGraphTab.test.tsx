@@ -82,6 +82,8 @@ const cosmos = vi.hoisted(() => {
     view = { k: 0, x: 0, y: 0 }
     ks: number[] = []
     setViewTransform(t: { k: number; x: number; y: number }) { this.transforms++; this.view = t; this.ks.push(t.k) }
+    /** cosmos.gl's own d3-zoom; `accept` is the filter the tab left on it. */
+    zoomInstance = { behavior: { accept: null as null | (() => boolean), filter(f: () => boolean) { this.accept = f } } }
     destroy() {}
   }
   return { instances, FakeGraph, set failNext(v: boolean) { state.failNext = v }, set deviceFails(v: boolean) { state.deviceFails = v } }
@@ -192,6 +194,13 @@ describe('the memory graph over every memory', () => {
     expect(vi.mocked(api.memoryGraphNodes).mock.calls[0][0]).toBe('member-a')
     expect([...g.positions]).toEqual(NODES.flatMap(n => [n.x, n.y]))
     expect(g.config.enableSimulation).toBe(false)
+  })
+
+  it("leaves the camera to the tab: cosmos.gl's own zoom starts no gesture", async () => {
+    renderTab()
+    const g = await drawn()
+    expect(g.config.enableZoom).toBe(false)
+    expect(g.zoomInstance.behavior.accept?.()).toBe(false)
   })
 
   it('refetches the overview when the memory-graph query family is invalidated', async () => {

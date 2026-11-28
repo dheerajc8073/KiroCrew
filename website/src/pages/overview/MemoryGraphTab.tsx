@@ -27,6 +27,7 @@ import {
 } from './memoryGraph/graphView'
 import { NodeCache, PAGE_ROWS, gridStep, tilesFor } from './memoryGraph/nodeCache'
 import { KIND_SHAPE, KIND_SIZE, readGraphColors, topicColors, type GraphColors } from './memoryGraph/graphColors'
+import { silenceCosmosZoom } from './memoryGraph/cosmosZoom'
 
 // Bundle shape, not runtime: cosmos.gl's d3 modules sit in the `vendor-d3`
 // chunk, which stays a lazy chunk of its own only while a page reaches it
@@ -734,6 +735,9 @@ function MemoryGraphTab({ store = '' }: { store?: string }) {
       return
     }
     cosmosRef.current = g
+    // The tab's gestures are the camera's only owner; cosmos.gl's own d3-zoom
+    // would pan from a stale transform on a touch or a press over a point.
+    silenceCosmosZoom(g)
     // The WebGL device starts after the constructor returns, so a browser without
     // WebGL fails here rather than in the try above.
     g.ready.catch(err => { if (!disposed) setCanvasError(err) })

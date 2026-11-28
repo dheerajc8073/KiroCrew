@@ -2039,7 +2039,11 @@ focused control elsewhere keeps it), and one line at the graph's bottom left say
 no Space key, `useIsTouchDevice`); touch pans with one finger and pinches with
 two (`memoryGraphGestures.ts`). A pinch zooms around the previous finger midpoint,
 then pans by the midpoint's movement, keeping the same layout point under it
-unless the pan reaches the layout bounds. The arrow keys move focus to the nearest node
+unless the pan reaches the layout bounds. These gestures are the camera's only
+owner: cosmos.gl's own d3-zoom stays on its canvas even with `enableZoom: false`
+and would start a pan on a one-finger touch event or a mouse press over a point,
+from a transform `setViewTransform` never updates, so the tab gives it a filter
+that rejects every event (`memoryGraph/cosmosZoom.ts`). The arrow keys move focus to the nearest node
 (or cluster) on screen in that direction, Enter opens the focused memory or
 zooms into the focused cluster, and Escape clears it; Escape anywhere on the
 page also cancels an active box drag or a pending count and clears the selection,
