@@ -3,11 +3,14 @@
 The bounded fire-time governance gate and the ``run_never_started`` retention
 marker it holds across a cancellation, the screen that keeps a job's ``env`` from
 choosing its own governance, the first-run tab pre-create, the claim-time re-vet
-inside the cron-pool worker with its handoff against an awaiter that gave up, and
-the one-shot post-token CONTINUE resume of an agent turn.
+inside the cron-pool worker with its handoff against an awaiter that gave up, the
+one-shot post-token CONTINUE resume of an agent turn, the prompt both agent arms
+send, and the rules both arms ask when a turn fails: whether it is deferred, re-run
+on a fresh runtime or re-run after a backoff.
 
 The cron callback that sequences them lives in ``cron_fire.py``, its command and
-script arms in ``cron_exec.py`` and its agent turns in ``cron_turn.py``.
+script arms in ``cron_exec.py`` and its agent turns in ``cron_turn.py`` (one agent) and
+``cron_turn_sequence.py`` (an agent sequence).
 
 Composed by :mod:`kiro_crew.slack.gateway`, whose globals its functions run on;
 see :mod:`kiro_crew.slack.gateway_runtime`.
@@ -24,11 +27,16 @@ if TYPE_CHECKING:
     from kiro_crew.slack.gateway import (
         _SUBPROC_CLEANUP_ALLOWANCE_SECS,
         TOOL_ACTIVITY_ATTR,
+        AcpError,
+        AcpProcessDied,
         Any,
         Callable,
         CronJob,
         CronQueueTimeout,
         DashboardState,
+        SessionClosingError,
+        acp_error_after_tool_activity,
+        acp_error_is_session_not_found,
         acp_error_is_transient,
         asyncio,
         cron_gate_budget,
@@ -60,6 +68,65 @@ _CRON_TRANSIENT_RETRIES = 2
 # result is delivered once at the end of the turn, so the preserved partial is
 # concatenated with the continuation instead of being re-shown to a live viewer.
 _CRON_POSTTOKEN_CONTINUE_MSG = _TRANSIENT_CONTINUE_MSG
+
+
+def _cron_turn_closing_defers(exc: BaseException, *, prompt_dispatched: bool) -> bool:
+    """Whether a cron agent turn that raised *exc* is deferred rather than failed.
+
+    The gateway stopped admitting turns before the turn's prompt went out, so
+    nothing ran and the run is retained (``_defer_cron_before_dispatch``). Both
+    agent arms ask this, so the two cannot drift.
+    """
+    return isinstance(exc, SessionClosingError) and not prompt_dispatched
+
+
+def _cron_turn_reloads(exc: BaseException, *, prompt_dispatched: bool) -> bool:
+    """Whether a cron agent turn that raised *exc* runs once more on a fresh runtime.
+
+    Three cases. The process died before the prompt went out, matched by type
+    because the pipe-broken raise sites word it "pipe broken", and held to before
+    dispatch, where no tool can have run. An ACP error's text says the process
+    exited or is not running, at any point of the turn. Or the live backend lost
+    the session before a tool ran: the re-run sends the prompt again, so not after
+    one. The caller allows one such re-run per turn.
+    """
+    message = str(exc).lower()
+    return (
+        (isinstance(exc, AcpProcessDied) and not prompt_dispatched)
+        or (isinstance(exc, AcpError) and ("not running" in message or "process exited" in message))
+        or (acp_error_is_session_not_found(exc) and not acp_error_after_tool_activity(exc))
+    )
+
+
+def _cron_turn_backs_off(job: CronJob, exc: BaseException, *, prompt_dispatched: bool) -> bool:
+    """Whether a cron agent turn that raised *exc* runs again after a backoff.
+
+    A transient backend error before the prompt went out (a throttle or a 5xx
+    during the session claim or the context build) is weather, not the job's
+    fault, so it is retried within the run's budget instead of counting toward
+    auto-pause. The budget is the run's: ``job._transient_attempts`` counts the
+    retries every turn of the run took, and ``CronService._execute`` clears it.
+    """
+    return (
+        acp_error_is_transient(exc)
+        and not prompt_dispatched
+        and getattr(job, "_transient_attempts", 0) < _CRON_TRANSIENT_RETRIES
+    )
+
+
+def _cron_turn_message(job: CronJob, message: str) -> str:
+    """The prompt a cron agent turn sends: *message* and the items the user acknowledged.
+
+    Both agent arms send it, so no step of a multi-agent run repeats what the user
+    already saw either. A skill trigger reads *message* alone: the list is
+    Kiro Crew's text, so its words must not load or veto a skill.
+    """
+    if not job.acked_items:
+        return message
+    return (
+        f"{message}\n\n[User has seen and acknowledged ALL of the following — "
+        "do NOT repeat the same content]\n" + "\n".join(f"- {a}" for a in job.acked_items)
+    )
 
 
 def _defer_cron_before_dispatch(job: CronJob, reason: str) -> None:
