@@ -33,16 +33,18 @@ import contextvars
 import math
 import os
 import re
-import shlex
 from typing import TYPE_CHECKING
 
 from kiro_crew.trust_patterns import ENV_ASSIGNMENT_RE
 
+from . import shell_normalizer_glue as _glue
 from .call_views import once_per_call
 from .shell_normalizer_escapes import (  # noqa: F401  (also re-exported for importers)
     _ANSI_C_QUOTE_RE,
     _decode_ansi_c_body,
     _decode_printf_escapes,
+    _decode_shell_quoted_literals,
+    _shell_tokens,
 )
 from .shell_normalizer_programs import (  # noqa: F401  (also re-exported for importers)
     _DATA_CONSUMER_PROGRAMS,
@@ -1159,6 +1161,8 @@ def _self_tokens(
             )
         elif _HEREDOC_RESET.get() and "<<" in command:
             command = _heredoc_body_quotes_literal(command)
+        if resolve and _glue._GLUE_PAD.get():
+            command = _glue._pad_glued_assignment_separators(command)
         if "\n" in command:
             command = "".join(
                 " ; " if step.active and step.char == "\n" else step.text
@@ -1754,7 +1758,7 @@ def _shell_payload_walk(
     memo = _CALL_VIEWS.get()
     if memo is None:
         return _shell_payload_walk_uncached(text_lower, literal_single_quotes)
-    key = ("payload_walk", text_lower, literal_single_quotes)  # redirect views' keys are str
+    key = ("payload_walk", text_lower, literal_single_quotes, _glue._WALK_NO_GLUE.get())
     frames = memo.get(key)
     if frames is None:
         # The text as the gate call submitted it, when this is that text: only the
@@ -1791,7 +1795,7 @@ def _shell_payload_walk_uncached(
     finite.
     """
     out: list[tuple[str, list[str]]] = []
-    seen: dict[tuple[str, bool], tuple[bool, bool, float]] = {}
+    seen: dict[tuple[str, bool, bool], tuple[bool, bool, float]] = {}
     appended: set[tuple[str, tuple[str, ...]]] = set()
     cut_rebuilds: dict[tuple[str, str], str] = {}  # each cut pipeline's rebuild, made once
     # The third field is whether this frame may perform the ``eval`` argument join.
@@ -1813,21 +1817,21 @@ def _shell_payload_walk_uncached(
     # is the rest of a cut line). The seventh: how often it may be rebuilt again (a cut's
     # rebuild, the pipes left in its pipeline). A join inherits both; ``seen`` keeps each
     # text's most work asked (join, cut, rebuilds), and a text asked more is walked again.
-    pending: "list[tuple[str, int, bool, bool, str | None, bool, float]]" = [
-        (text_lower, len(text_lower) + 1, True, False, None, True, math.inf)
+    pending: "list[tuple[str, int, bool, bool, str | None, bool, float, bool]]" = [
+        (text_lower, len(text_lower) + 1, True, False, None, True, math.inf, False)
     ]
     if "<<" in text_lower:
-        pending.append((text_lower, len(text_lower) + 1, True, True, cased, True, math.inf))
+        pending.append((text_lower, len(text_lower) + 1, True, True, cased, True, math.inf, False))
+    _glue._queue_top_glue_frame(pending, text_lower)  # glued-mint read, on the folded view
     while pending:
-        source, parent_len, allow_join, reset, source_cased, cuts, rebuilds = pending.pop()
-        if reset:
-            marker = _HEREDOC_RESET.set(True)
-            try:
-                tokens = _self_tokens(source, cased=source_cased)
-            finally:
-                _HEREDOC_RESET.reset(marker)
-        else:
-            tokens = _self_tokens(source)
+        source, parent_len, allow_join, reset, source_cased, cuts, rebuilds, glue = pending.pop()
+        flags = ((_HEREDOC_RESET, reset), (_glue._GLUE_PAD, glue))
+        markers = [(var, var.set(True)) for var, on in flags if on]
+        try:
+            tokens = _self_tokens(source, cased=source_cased if reset else None)
+        finally:
+            for var, marker in markers:
+                var.reset(marker)
         if not tokens:
             continue
         signature = (source, tuple(tokens))
@@ -1873,83 +1877,20 @@ def _shell_payload_walk_uncached(
             payload = _decode_printf_escapes(payload)
             joined = payload in joined_here
             work = (payload_cuts and cuts, min(left, rebuilds)) if joined else (payload_cuts, left)
-            had = seen.get((payload, reset), (False, False, -1.0))
+            had = seen.get((payload, reset, glue), (False, False, -1.0))
             most = (had[0] or not joined, had[1] or work[0], max(had[2], work[1]))
             if left < 0 or len(payload) >= parent_len or most == had:
                 continue  # left < 0: a cut pipeline's rebuild with no pipe left
-            seen[payload, reset] = most
+            seen[payload, reset, glue] = most
             payload_cased = _cased_payload(source_cased, source, payload) if reset else None
-            pending.append((payload, len(source), most[0], reset, payload_cased, *most[1:]))
+            pending.append((payload, len(source), most[0], reset, payload_cased, *most[1:], glue))
+            _glue._queue_padded_child(pending, seen)  # pads the as-written child just appended
     return out
 
 
 def _is_mint_verb(token: str) -> bool:
     """True if *token* is the credential-minting verb, however it is dressed."""
     return _normalize_operand(token) == "token"
-
-
-def _decode_shell_quoted_literals(cmd: str) -> str:
-    """Resolve each ``$'…'`` span, and reduce each ``$"…"`` to plain double quotes.
-
-    ``rm -rf $'/'`` runs exactly what ``rm -rf /`` runs, and ``$'\\x2d\\x76'`` is
-    ``-v``, so a matcher that has not resolved these is reading a spelling the
-    shell never hands over.  An ANSI-C value is re-quoted with ``shlex.quote`` so a
-    value containing whitespace or a quote stays ONE token through ``shlex.split``.
-
-    ``$"…"`` is LOCALE TRANSLATION, and it is NOT ANSI-C -- measured, because
-    treating the two alike is a bypass.  Bash
-    gives ``$"\\r\\mAA"`` the word ``\\r\\mAA``, byte-identical to plain
-    ``"\\r\\mAA"``: inside double quotes a backslash escapes only ``$``, `````,
-    ``"``, ``\\`` and a newline, so ``\\r`` is a literal backslash-r and NOT a
-    carriage return.  Decoding it as ANSI-C turned that ``\\r`` into whitespace and
-    the command vanished from the view, while the inner shell of
-    ``bash -c $"\\r\\m -rf /"`` resolves the backslashes in its OWN lexing pass and
-    runs the destructive command (measured: it executes ``rmAA`` for
-    ``bash -c $"\\r\\mAA"``).  So the ``$`` is dropped and the double-quoted text is
-    left for ``shlex`` to resolve by double-quote rules -- which also keeps
-    ``rm -rf $"/"`` reaching the rule, since bash's operand there is ``/``.
-    """
-
-    def _replace(match: re.Match[str]) -> str:
-        ansi_c_body = match.group(1)
-        if ansi_c_body is not None:
-            return shlex.quote(_decode_ansi_c_body(ansi_c_body))
-        return '"' + (match.group(2) or "") + '"'
-
-    return _ANSI_C_QUOTE_RE.sub(_replace, cmd)
-
-
-@once_per_call(fresh=list)
-def _shell_tokens(cmd: str) -> list[str]:
-    """Tokenize *cmd* the way a POSIX shell hands argv to a program.
-
-    Quote removal, backslash de-escaping (``shlex`` POSIX mode), ANSI-C / locale
-    quoting (``$'…'``, ``$"…"`` -- see :func:`_decode_shell_quoted_literals`),
-    empty-string concatenation (``g""it`` -> ``git``) and whitespace-run collapsing
-    -- and NOTHING else: no tilde, no ``$HOME``, no path resolution.  This is the
-    shared core of two callers that need the same token identity but must stop at
-    different points:
-
-    * :func:`normalize_shell_command` continues on to expand ``~``/``$HOME``,
-      because it feeds path matchers that decide FILE identity.
-    * :func:`_deny_segment_views` stops here, because expansion is
-      platform-dependent and would land the operator's real home path in the
-      audit trail -- see that function.
-
-    On parse failure (unbalanced quotes) falls back to whitespace splitting with
-    quote/backslash stripping, so a hostile unterminated quote yields a degraded
-    view rather than no view.
-    """
-    if not cmd or not cmd.strip():
-        return []
-    cmd = _decode_shell_quoted_literals(cmd)
-    try:
-        tokens = shlex.split(cmd, posix=True)
-    except ValueError:
-        # Unbalanced quotes or other parse errors — fall back to basic split.
-        tokens = [t.strip("\"'\\") for t in cmd.split()]
-    # Strip empty-string concatenation artifacts: ca""t -> cat, g''it -> git
-    return [_EMPTY_QUOTE_RE.sub("", token) for token in tokens]
 
 
 def normalize_shell_command(cmd: str) -> list[str]:

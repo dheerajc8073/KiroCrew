@@ -1059,6 +1059,10 @@ def _is_git_tar_to_self(text_lower: str, *, raw_text: "str | None" = None) -> bo
     if _READ_MEMO.get() is not None:
         return _git_tar_read(text_lower)
     raw = _RAW_COMMAND.set(text_lower if raw_text is None else raw_text)
+    # This floor splits glued separators itself (``_GLUE_SPLIT`` below), so it reads the
+    # shared walk WITHOUT the glued-mint padded frame, whose resolved-vs-written frame
+    # sequence its own cased/lowered pairing cannot line up.
+    no_glue = _shell_normalizer._glue._WALK_NO_GLUE.set(True)
     try:
         for glue in (False, True):
             memo = _READ_MEMO.set({})
@@ -1088,6 +1092,7 @@ def _is_git_tar_to_self(text_lower: str, *, raw_text: "str | None" = None) -> bo
                 _READ_MEMO.reset(memo)
         return False
     finally:
+        _shell_normalizer._glue._WALK_NO_GLUE.reset(no_glue)
         _RAW_COMMAND.reset(raw)
 
 

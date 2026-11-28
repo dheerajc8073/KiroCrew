@@ -147,11 +147,13 @@ FORBIDDEN_BEFORE_THE_LIST = (
 #: Raised by 1 for ``mcp-core`` (507 to 508): the AWS access tool's declaration lives in
 #: its own ``kiro_crew.mcp_tools.catalog.aws_access``, which the core listing loads from
 #: ``mcp_tools.DOMAIN_MODULES`` like every other domain.
+#: Raised by 1 for each server: ``security.shell_normalizer_glue``, the sibling module
+#: that pads a control operator glued before an assignment, loads with the shell reader.
 PACKAGE_MODULE_CEILING = {
-    "mcp-core": 508,
-    "mcp-cron": 373,
-    "mcp-guide": 367,
-    "mcp-mate": 370,
+    "mcp-core": 509,
+    "mcp-cron": 374,
+    "mcp-guide": 368,
+    "mcp-mate": 371,
 }
 
 #: The modules that read the two live values in the spawn tools' descriptions. They are
