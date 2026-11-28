@@ -53,6 +53,7 @@ from kiro_crew.sandbox_leaves import (
 from kiro_crew.sandbox_plan import scrub_prefixes as _agent_scrub_prefixes
 from kiro_crew.sandbox_seals import (
     SandboxCeilingUnsealable,
+    _materialize_kiro_hooks_dirs,
     _materialize_kiro_mcp_registry,
     _materialize_mate_ledger,
     _materialize_sealable_ceilings,
@@ -106,6 +107,8 @@ from kiro_crew.terminal_safe import safe_terminal_line
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from kiro_crew.kiro_hooks_dir import KiroHooksSeal
 
 # Logged under the sandbox's name, which operator log filters, level settings
 # and the tests' caplog scopes key on.
@@ -397,8 +400,15 @@ def _plan_cwd(request: sandbox_plan.SandboxRequest, host_paths: list[str]) -> st
     return os.getcwd() if any(not os.path.isabs(path) for path in paths) else os.sep
 
 
-def _live_plan_host(request: sandbox_plan.SandboxRequest) -> sandbox_plan.PlanHost:
+def _live_plan_host(
+    request: sandbox_plan.SandboxRequest, kiro_hooks_seal: KiroHooksSeal | None = None
+) -> sandbox_plan.PlanHost:
     """The production :class:`~kiro_crew.sandbox_plan.PlanHost`: this host, read now.
+
+    *kiro_hooks_seal* is what the spawn's own hooks pass decided
+    (:func:`~kiro_crew.sandbox_seals._materialize_kiro_hooks_dirs`), taken as it is so
+    the hooks folder is sealed by the walks that let the spawn start. Without one, the
+    pass runs here, creating nothing.
 
     Every fact is read from this module at call time -- the tier tables, the platform
     policy, the relocated data-home spellings, the voice-runtime cache, the pod
@@ -479,17 +489,21 @@ def _live_plan_host(request: sandbox_plan.SandboxRequest) -> sandbox_plan.PlanHo
         )
     )
     # kiro-cli's own trusted files ride one host field: its agents tree, its user MCP
-    # registry and every installed app's ``app.json`` (it names the MCP servers that app
-    # brings, and only the gateway's own app install and update writes it), each sealed
-    # read-only with its parents guarded against rename. The spawn folder's project MCP
-    # files get their own field (``PlanHost.project_mcp_targets``).
+    # registry, the user's hook registrations and every installed app's ``app.json`` (it
+    # names the MCP servers that app brings, and only the gateway's own app install and
+    # update writes it), each sealed read-only with its parents guarded against rename.
+    # The spawn folder's project MCP files get their own field
+    # (``PlanHost.project_mcp_targets``).
     # Call-time imports: kept off this module's names, which ``kiro_crew.sandbox`` forwards.
     from kiro_crew.app_manifest_files import app_manifest_targets
     from kiro_crew.project_mcp_files import project_mcp_targets
 
+    if kiro_hooks_seal is None:
+        kiro_hooks_seal = _materialize_kiro_hooks_dirs(create=False)
     kiro_cli_targets = (
         *_resolved_kiro_agents_targets(),
         *_resolved_kiro_mcp_registry_targets(),
+        *kiro_hooks_seal.targets,
         *app_manifest_targets(home),
     )
     kiro_agents_targets = tuple(dict.fromkeys(kiro_cli_targets))
@@ -525,17 +539,23 @@ def _live_plan_host(request: sandbox_plan.SandboxRequest) -> sandbox_plan.PlanHo
     # name below one not created yet guarded on Seatbelt (the namespace launcher skips an
     # absent name): Seatbelt denies writing each one, and the namespace launcher pins the
     # ones this uid could rename.
+    # A hooks directory's guards come from its own walk below, not from a second walker.
+    hooks_targets = set(kiro_hooks_seal.targets)
     seal_parents = tuple(
         entry
         for target in (
             *voice_runtime_parents,
-            *kiro_cli_targets,
+            *(t for t in kiro_cli_targets if t not in hooks_targets),
             *mate_ledger_targets,
             *(os.path.join(home, rel) for rel in (*_CREW_READONLY_TARGETS, *app_readonly)),
             *relocated_crew_readonly,
             *install_root_targets,
         )
         for entry in (os.path.dirname(os.path.normpath(target)), *_resolution_entries(target))
+    ) + tuple(
+        # Every entry a hooks directory's spelling steps on, from the walker Crew's own
+        # resolver uses, so the guarded set is exactly what decides the directory read.
+        kiro_hooks_seal.entries
     )
     # Renaming a parent of a hidden crew-home leaf carries the leaf out from under its mask:
     # on Seatbelt the mask is a path rule, so the renamed tree is readable at once, and on
@@ -815,11 +835,13 @@ def _spawn_plan(
     published_file_record: tuple[str, str, tuple[str, ...]] | tuple[()] = (),
     exec_cwd: str = "",
     project_folder: str = "",
+    kiro_hooks_seal: KiroHooksSeal | None = None,
 ) -> sandbox_plan.ConfinementPlan:
     """Plan one spawn for *backend* against this host, logging what the plan refused.
 
     The keyword arguments are the ones the builders below and their callers already
-    take, gathered into one :class:`~kiro_crew.sandbox_plan.SandboxRequest`.
+    take, gathered into one :class:`~kiro_crew.sandbox_plan.SandboxRequest`, and
+    *kiro_hooks_seal*, which :func:`_live_plan_host` seals the hooks folder from.
     """
     request = sandbox_plan.SandboxRequest(
         tier=sandbox_level,
@@ -844,7 +866,7 @@ def _spawn_plan(
         exec_cwd=exec_cwd,
         project_folder=project_folder,
     )
-    plan = sandbox_plan.plan_confinement(request, _live_plan_host(request))
+    plan = sandbox_plan.plan_confinement(request, _live_plan_host(request, kiro_hooks_seal))
     _log_refusals(plan.refusals)
     return plan
 
@@ -871,6 +893,7 @@ def _build_launcher_script(
     published_file_record: tuple[str, str, tuple[str, ...]] | tuple[()] = (),
     exec_cwd: str = "",
     project_folder: str = "",
+    kiro_hooks_seal: KiroHooksSeal | None = None,
 ) -> str:
     """The Linux namespace launcher program for one spawn, as Python source text.
 
@@ -902,6 +925,7 @@ def _build_launcher_script(
             published_file_record=published_file_record,
             exec_cwd=exec_cwd,
             project_folder=project_folder,
+            kiro_hooks_seal=kiro_hooks_seal,
         )
     )
 
@@ -983,6 +1007,9 @@ def namespace_argv(
     _materialize_kiro_mcp_registry()
     # The Bot-move ledger (a moved Bot's held limits) refuses like the ceilings.
     _materialize_mate_ledger(_required_targets)
+    # And the user's hooks directory, so an absent one cannot be created with a hook in it.
+    # Its answer is what the plan seals and guards: one pass decides both.
+    _kiro_hooks_seal = _materialize_kiro_hooks_dirs()
     # The mask loop has the same guard (``isdir``), so the on-demand hidden
     # directories get the same treatment for the same reason.
     _materialize_maskable_dirs(_required_targets)
@@ -1139,6 +1166,7 @@ def namespace_argv(
         published_file_record=_published_file_record(),
         exec_cwd=exec_cwd,
         project_folder=project_folder,
+        kiro_hooks_seal=_kiro_hooks_seal,
     )
     run_dir = _ensure_run_dir()
     # Prefix and suffix from the module constants, not a second spelling of them: the

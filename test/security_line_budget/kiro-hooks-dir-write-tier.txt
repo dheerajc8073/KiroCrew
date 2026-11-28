@@ -1,0 +1,3 @@
++65
+The user's ~/.kiro/hooks directory on the file-tool write tier in paths_lists and in the KIRO_HOME-anchored kiro-cli leaves, and the configured agent.kiro_hooks_dir directory as a live row in paths, read within a time budget so a stalled mount refuses the edit, refusing every edit while a hooks spelling cannot be walked, so an agent's file tools cannot delete or edit a hook registration that gates it.
+

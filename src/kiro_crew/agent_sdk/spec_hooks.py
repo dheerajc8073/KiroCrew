@@ -60,12 +60,15 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import fnmatch
 import functools
 import hashlib
 import json
 import logging
 import math
+import os
 import re
+import stat
 from collections.abc import Awaitable, Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -833,9 +836,12 @@ def _user_hooks_dir() -> Path | None:
     # Deferred import: ``agent`` imports ``hooks``, which this module imports at
     # load time, so resolving the dir at call time avoids the import cycle.
     from kiro_crew import agent as agent_mod
+    from kiro_crew.kiro_hooks_dir import HooksDirUnreadable
 
     try:
         return agent_mod.resolved_kiro_hooks_dir()
+    except HooksDirUnreadable:
+        raise  # an unsearchable folder on the way is an error, never "no hooks"
     except Exception:  # noqa: BLE001 - a missing dir must never fail the turn
         logger.debug("user hook files: could not resolve the hooks directory", exc_info=True)
         return None
@@ -907,17 +913,40 @@ def user_hook_files() -> list[ScriptHook]:
 
     Each file's conversion is cached by its path and content digest, so an
     unchanged file is converted -- and its skipped documents audited -- once rather
-    than on every turn. Never raises: a missing directory, or an unreadable or
-    malformed file, degrades to fewer hooks rather than a failed turn.
+    than on every turn. A missing directory, a malformed file, or a file refused for
+    its shape (a link, a hardlinked inode, a non-regular or oversized file) degrades
+    to fewer hooks. A directory that cannot be listed, a folder on the way that cannot
+    be searched, or an access failure on an entry after the listing raises
+    :class:`kiro_crew.kiro_hooks_dir.HooksDirUnreadable` when a folder this uid owns
+    refuses (:func:`kiro_crew.kiro_hooks_dir.refuse_if_an_agent_could_have`): a mode
+    change an agent can make must not read as "no hooks", so the callers refuse the
+    turn's tool calls. A refusal from another user's folder degrades as on main.
     """
     hooks_dir = _user_hooks_dir()
     if hooks_dir is None:
         return []
     try:
-        files = sorted(p for p in hooks_dir.glob("*.json") if p.is_file())
-    except OSError:
-        logger.debug("user hook files: could not list %s", _diagnostic(str(hooks_dir)))
+        # ``os.scandir`` rather than ``Path.glob``, which reads an unlistable folder as
+        # an empty one. ``fnmatch`` matches names the way that glob did: without regard
+        # to case on Windows, where ``guard.JSON`` is a hook file too.
+        with os.scandir(hooks_dir) as listing:
+            names = [entry.name for entry in listing if fnmatch.fnmatch(entry.name, "*.json")]
+    except (FileNotFoundError, NotADirectoryError):
         return []
+    except OSError as exc:
+        from kiro_crew.kiro_hooks_dir import refuse_if_an_agent_could_have
+
+        refuse_if_an_agent_could_have(exc, str(hooks_dir), hooks_dir, listing=True)
+        return []  # another user's folder refuses: no agent caused it, as on main
+    from kiro_crew.kiro_hooks_dir import refuse_unless_unread_by_shape, stat_entry_or_refuse
+
+    files = []
+    for path in sorted(hooks_dir / name for name in names):
+        # ``Path.is_file`` reads an access failure as "not a file"; a folder on the way
+        # made unsearchable after the listing must refuse, not drop the file.
+        found = stat_entry_or_refuse(path, hooks_dir, follow_links=True)
+        if found is not None and stat.S_ISREG(found.st_mode):
+            files.append(path)
     out: list[ScriptHook] = []
     dropped_files = max(0, len(files) - _MAX_HOOK_FILES)
     # A cap truncated the hooks that run. The per-file side-count (``cap_overflow``)
@@ -938,6 +967,7 @@ def user_hook_files() -> list[ScriptHook]:
     for path in files[:_MAX_HOOK_FILES]:
         raw = _hook_file_bytes(path, hooks_dir)
         if raw is None:
+            refuse_unless_unread_by_shape(path, hooks_dir, max_bytes=_MAX_HOOK_FILE_BYTES)
             continue
         digest = hashlib.sha256(raw).hexdigest()
         snapshot.update(digest.encode("ascii"))
@@ -1718,8 +1748,23 @@ async def turn_spec_hooks(
     # only the dashboard chat turn, so a sub-agent or task-runner turn fires them
     # too (and the auto-approve withhold always has a hook to fire). KAS only; the
     # helper returns the spec hooks unchanged off KAS.
+    if not capabilities_of(provider).crew_merges_user_hook_files:
+        # Nothing to merge on this harness, so the hooks folder is not read at all, and a
+        # stalled read elsewhere cannot hold this turn's slots.
+        return TurnSpecHooks(hooks, work_dir, False, True, tuple(lost))
+    from kiro_crew.kiro_hooks_dir import HooksDirStalled, HooksDirUnreadable, read_bounded
+
     try:
-        hooks = await asyncio.to_thread(merge_user_hook_files, provider, hooks)
+        hooks = await asyncio.to_thread(
+            read_bounded, functools.partial(merge_user_hook_files, provider, hooks)
+        )
+    except (HooksDirUnreadable, HooksDirStalled):
+        logger.warning(
+            "the user's hooks folder for %r cannot be read; tool calls are blocked",
+            agent_id,
+            exc_info=True,
+        )
+        return TurnSpecHooks([], work_dir, True, True)
     except Exception:  # noqa: BLE001 - a hook-file read must never fail the turn
         logger.debug("user hook files could not be merged for this turn", exc_info=True)
     return TurnSpecHooks(hooks, work_dir, False, True, tuple(lost))
