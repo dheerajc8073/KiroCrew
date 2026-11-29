@@ -643,6 +643,16 @@ async def remove_if_unclaimed(self: SessionLifecycleService, key: str) -> bool:
                     return False
             committed = True
             del owner._sessions[key]
+            # An unclaimed FRESH prefetch holds no turn, so its sid goes with it,
+            # as ``reset(forget_unused_start=True)`` drops it: kept, the next turn
+            # loads that empty session, which Pi and KAS accept, and is built as a
+            # resumed one without the agent prompt. A resumed prefetch keeps the
+            # conversation it loaded. Cleared HERE, in the pop's lock hold and
+            # before any await, so no successor can have mapped its own sid under
+            # the key yet. On the loop the clear is in memory, and the map's
+            # deferred flush writes it off the loop.
+            if session.first_turn is constants.first_turn_fresh:
+                owner._session_map.clear_sid(key)
             # Select the runs this key owns in the SAME lock hold as the pop: every
             # await below is a window a cold start can register a successor under
             # this key in, and a selection made after one would name the

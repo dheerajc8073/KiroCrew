@@ -484,11 +484,16 @@ class TestEagerSpawn:
             return (MagicMock(), True, False)
 
         state.sessions.get_or_create = AsyncMock(side_effect=_create_then_switch)
+        state.sessions._fold_key = lambda k: k
+        state.sessions.fresh_start_unclaimed = MagicMock(return_value=True)
         with patch.object(chat_runner.KiroCrewConfig, "load", _cfg(True)):
             await _eager_spawn(state, slot)
         assert chat_runner._armed_prefetches == {}
         key = state.sessions.get_or_create.await_args.args[0]
         state.sessions.remove.assert_awaited_once_with(key)
+        # The fresh start's sid goes too, so the first turn does not resume an
+        # empty native session and lose the agent prompt.
+        state.sessions._session_map.clear_sid.assert_called_once_with(key)
         # The permit is left to ``remove``, which releases it in the hold that pops it.
         state.sessions.release.assert_not_called()
 

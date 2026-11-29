@@ -1140,6 +1140,7 @@ async def _spawn_admitted_prefetch(
     # slot's (now stale) agent/cwd bindings. Tear it down.
     if state.get_slot(slot.key) is not slot:
         logger.info("Eager spawn: slot %s vanished mid-handshake, removing session", slot.key)
+        _forget_unused_start(sessions, session_key)
         # Shielded as in _prefetch_ttl: a later slot signal cancels this task, and
         # a cancel after the pop would leak the process holding the session lock.
         await asyncio.shield(sessions.remove(session_key))
@@ -1154,6 +1155,8 @@ async def _spawn_admitted_prefetch(
             "Eager spawn: slot %s bindings changed mid-handshake, removing session",
             slot.key,
         )
+        # A headless ``--model`` pick landing mid-handshake reaches this branch.
+        _forget_unused_start(sessions, session_key)
         # Shielded for the same reason as the vanished-slot removal above.
         await asyncio.shield(sessions.remove(session_key))
         return
@@ -1195,6 +1198,27 @@ async def _spawn_admitted_prefetch(
     # claimable fallback session ever exists — a real turn queued
     # during the load would otherwise claim it and strand its
     # exchanges behind the preserved old sid.
+
+
+def _forget_unused_start(sessions: Any, session_key: str) -> None:
+    """Drop the resume sid of the fresh session this start is about to remove.
+
+    ``remove`` keeps the session-map entry and its sid. For a fresh start no turn
+    prompted, that sid names an empty native session: the first real turn would
+    ``session/load`` it, which Pi and KAS accept, and build that turn as a resumed
+    one without the agent prompt. Called while this task still holds the session's
+    permit, so no claimant has read the map for the key. Whether the session is
+    such a start is the session layer's own answer (``fresh_start_unclaimed``, the
+    live session's ``FirstTurnState.FRESH``), so a resumed prefetch keeps the sid
+    of the conversation it loaded. This is what ``reset(forget_unused_start=True)``
+    does on the switch path.
+    """
+    if sessions.fresh_start_unclaimed(session_key) is not True:
+        return
+    # No disk write on the loop: on the event loop ``SessionMap`` changes only its
+    # in-memory map, which every reader reads, and its deferred flush writes the
+    # file from a worker thread.
+    sessions._session_map.clear_sid(sessions._fold_key(session_key))
 
 
 def _schedule_prefetch_ttl(state: "DashboardState", slot: "_ChatSlot", session_key: str) -> None:
