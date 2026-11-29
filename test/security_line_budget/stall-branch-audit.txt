@@ -1,0 +1,2 @@
++144
+The transport floor's security-log row names which resolver branch refused an unverifiable path and the prefix that stall is charged to: StallCause and StallStage (closed ids, each with its one-line definition), cause and stage on PathResolutionStalled set at every raise site, the roots and target-set resolvers keeping the inner cause when they raise again, and UnverifiablePathRefusal carrying both fields beside unchanged refusal text. No gate decision, refusal text or threshold moved.

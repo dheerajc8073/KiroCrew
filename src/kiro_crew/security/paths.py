@@ -552,7 +552,30 @@ def sensitive_write_path_refusal(path_str: str, base_dir: str | None = None) -> 
     return f"{refusal}. {MCP_REGISTRY_REMEDY}" if remedy else refusal
 
 
-def _stall_refusal(exc: PathResolutionStalled, path_str: str) -> str:
+class UnverifiablePathRefusal(str):
+    """A stall refusal that keeps which resolver branch refused and the prefix it names.
+
+    A ``str`` because every gate and consumer reads a refusal as text, and the text is
+    what the agent is shown. The transport floor's audit row reads the two fields off it
+    (``permission_floor.audit_refusal``), so the row says why the path went unverified
+    even where the text names no prefix: a stall that charged none names none.
+    ``resolver_branch`` is ``<stage>.<cause>`` (``StallStage`` and ``StallCause``).
+    """
+
+    resolver_branch: str
+    stalled_prefix: str
+
+    # A default, as ``copy`` and ``pickle`` rebuild a ``str`` subclass from its text alone.
+    def __new__(
+        cls, reason: str, stall: PathResolutionStalled | None = None
+    ) -> UnverifiablePathRefusal:
+        self = super().__new__(cls, reason)
+        self.resolver_branch = f"{stall.stage}.{stall.cause}" if stall is not None else ""
+        self.stalled_prefix = stall.prefix if stall is not None else ""
+        return self
+
+
+def _stall_refusal(exc: PathResolutionStalled, path_str: str) -> UnverifiablePathRefusal:
     # Caller text follows the fixed prefix. The stalled prefix is named only while its
     # cooldown is open: most raises (wait allowance spent, pool saturated, load, clamped
     # grace) never charge it, so naming it there would blame the wrong cause. A stalled
@@ -570,11 +593,12 @@ def _stall_refusal(exc: PathResolutionStalled, path_str: str) -> str:
     else:
         cause = ""
         wait = "Retry the same call after a short wait"
-    return (
+    return UnverifiablePathRefusal(
         f"{UNVERIFIABLE_PATH_PREFIX} (symlink resolution did not complete in time"
         f"{cause}), so it is refused fail-closed. "
         f"This is NOT a match: the path is not known to be sensitive. {wait}; do not "
-        f"re-spell it. Path: {path_str!r}"
+        f"re-spell it. Path: {path_str!r}",
+        exc,
     )
 
 
@@ -973,6 +997,8 @@ if TYPE_CHECKING:  # every owner-defined name in _EXPORTS, for type checkers and
         _UNC_PREFIX_RE,
         _WIN_DEFAULT_STREAM_RE,
         _WIN_LOCAL_NS_RE,
+        StallCause,
+        StallStage,
         _absolutized,
         _child_blocked_in_filesystem,
         _child_budget,
