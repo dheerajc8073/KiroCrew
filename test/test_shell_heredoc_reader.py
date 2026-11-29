@@ -363,3 +363,66 @@ def test_deep_arithmetic_nesting_reads_in_linear_calls(monkeypatch, cmd):
     monkeypatch.setattr(rm_floor._commands, "read_commands", counting)
     assert rm_floor._rm_wipe_targets_nested(cmd) == set()
     assert len(calls) <= len(cmd)
+
+
+def _body_substitutions_line(count: int) -> str:
+    return "cat <<E\n" + "$(<<F\nF\n)" * count + "E"
+
+
+def _quoted_heredoc_substitutions_line(count: int) -> str:
+    return "echo " + " ".join("\"$(cat <<'E'\n))))\nE\n)\"" for _ in range(count))
+
+
+@pytest.mark.parametrize(
+    "make",
+    [_body_substitutions_line, _quoted_heredoc_substitutions_line],
+    ids=["substitutions-in-a-heredoc-body", "quoted-heredoc-substitutions"],
+)
+def test_a_line_of_heredoc_substitutions_reads_in_linear_text(monkeypatch, make):
+    # Each substitution's close re-reads only about its own length, so the text handed
+    # to the reader grows with the line, not with substitutions times a fixed prefix.
+    from kiro_crew.security import shell_commands
+
+    read = shell_commands.read_commands
+    chars: list[int] = []
+
+    def counting(text, *args, **kwargs):  # type: ignore[no-untyped-def]
+        chars.append(len(text))
+        return read(text, *args, **kwargs)
+
+    monkeypatch.setattr(shell_commands, "read_commands", counting)
+    totals = []
+    for count in (100, 200):
+        chars.clear()
+        line = make(count)
+        shell_commands.read_commands(line, heredocs=True)
+        totals.append(sum(chars))
+        assert sum(chars) <= 16 * len(line), (count, sum(chars), len(line))
+    assert totals[1] <= 2.5 * totals[0], totals
+
+
+def test_arithmetic_detection_scans_each_expansion_about_once(monkeypatch):
+    # A line of many double-quoted ``$((…))`` must not re-walk the whole remaining line for
+    # every expansion. Counted (not timed): the characters the shell walker visits during one
+    # ``read_commands`` call. The round-2 regression grew this about 4x per doubling (n full
+    # suffix walks); bounding the arithmetic check to its own span keeps it about 2x (linear).
+    from kiro_crew.security import shell_commands
+
+    real_iter = shell_commands._shell._iter_shell_chars
+
+    def work(n: int) -> int:
+        visited = [0]
+
+        def counting(*args, **kwargs):  # type: ignore[no-untyped-def]
+            for step in real_iter(*args, **kwargs):
+                visited[0] += 1
+                yield step
+
+        line = "echo " + '"$((1))" ' * n
+        with monkeypatch.context() as mp:
+            mp.setattr(shell_commands._shell, "_iter_shell_chars", counting)
+            shell_commands.read_commands(line, nested=False, heredocs=True)
+        return visited[0]
+
+    base, doubled = work(100), work(200)
+    assert doubled <= 2.5 * base, (base, doubled)

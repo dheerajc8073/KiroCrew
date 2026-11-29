@@ -316,3 +316,235 @@ class TestParity:
     def test_the_wipes_in_the_corpus_stay_refused(self):
         for command in _HAND_CORPUS[:12]:
             assert is_denied(command) is not None, repr(command)
+
+
+# Each context where a here-document body can start inside a substitution, with what
+# bash closes it on: the number of closers just past the tag line that end the outermost
+# quoted substitution (None: no quoted substitution, so no SUBST step). ``echo AFTER``
+# is what bash runs after it, measured with bash for every row. A negative count marks
+# a body two quoted substitutions deep: the inner substitution is read with its
+# paren-only close, so that body is not checked.
+_HEREDOC_CONTEXTS = {
+    "dq": ('echo "$(echo INNER {op}\n{body}\n{end}\n)" && echo AFTER', 1),
+    "uq": ("echo $(echo INNER {op}\n{body}\n{end}\n) && echo AFTER", None),
+    "bt": ("echo `echo INNER {op}\n{body}\n{end}\n` && echo AFTER", None),
+    "dqbt": ('echo "`echo INNER {op}\n{body}\n{end}\n`" && echo AFTER', 1),
+    "nest-dq": ('echo "$(echo $(echo INNER {op}\n{body}\n{end}\n))" && echo AFTER', 2),
+    "nest-uq": ("echo $(echo $(echo INNER {op}\n{body}\n{end}\n)) && echo AFTER", None),
+    "nest-uq-dq": ('echo $(echo "$(echo INNER {op}\n{body}\n{end}\n)") && echo AFTER', 1),
+    "nest-dq-dq": ('echo "$(echo "$(echo INNER {op}\n{body}\n{end}\n)")" && echo AFTER', -3),
+    "hbody": ("cat <<OUT\n$(echo INNER {op}\n{body}\n{end}\necho AFTER)\nOUT", None),
+}
+_HEREDOC_BODIES = {
+    "squote": "it's done",
+    "dquote": 'say "hi',
+    "backslash": "back\\slash",
+    "open": "open ( paren",
+    "close": "close ) paren",
+}
+_HEREDOC_TAGS = {
+    "quoted": ("<<'EOF'", "", "EOF"),
+    "unquoted": ("<<EOF", "", "EOF"),
+    "dash": ("<<-'EOF'", "\t", "\tEOF"),
+}
+
+
+def _heredoc_rows():
+    for ctx, (template, closers) in _HEREDOC_CONTEXTS.items():
+        for body_id, body in _HEREDOC_BODIES.items():
+            for tag_id, (op, indent, end) in _HEREDOC_TAGS.items():
+                text = template.format(op=op, body=indent + body, end=end)
+                spans = []
+                if closers is not None:
+                    tag_line = text.index(f"\n{end}\n") + len(end) + 2
+                    spans = [(text.index('"') + 1, tag_line + abs(closers))]
+                read = None if closers is not None and closers < 0 else indent + body + "\n"
+                yield pytest.param(text, read, spans, id=f"{ctx}-{body_id}-{tag_id}")
+    text = "git commit -m \"$(cat <<'EOF'\nFix it; it's done (really)\nEOF\n)\" && echo AFTER"
+    spans = [(text.index("$"), text.index(')" &&') + 1)]
+    yield pytest.param(text, "Fix it; it's done (really)\n", spans, id="commit-idiom")
+
+
+class TestHeredocInSubstitution:
+    @pytest.mark.parametrize(("text", "body", "spans"), _heredoc_rows())
+    def test_the_command_after_the_substitution_is_read(self, text, body, spans):
+        commands = read_commands(text, nested=False, heredocs=True)
+        assert ["echo", "AFTER"] in [[w.raw for w in cmd.argv] for cmd in commands]
+        got = [(s.start, s.end) for cmd in commands for s in cmd.steps if s.text == SUBST]
+        assert got == spans
+        bodies = [doc.body for cmd in read_commands(text, heredocs=True) for doc in cmd.heredocs]
+        assert body is None or body in bodies
+
+    def test_an_unclosed_substitution_still_runs_to_the_end(self):
+        text = "echo \"$(cat <<'EOF'\nit's\nEOF\n && echo AFTER"
+        commands = read_commands(text, nested=False, heredocs=True)
+        steps = [s for cmd in commands for s in cmd.steps if s.text == SUBST]
+        assert [(s.start, s.end) for s in steps] == [(6, len(text))]
+
+
+_IMDS_URL = "http://" + ".".join(["169", "254"] * 2) + "/latest/meta-data/"
+_DENIED_AFTER = [_WIPE + "/", "git push origin main", "curl " + _IMDS_URL]
+_NON_HEREDOC_DOUBLE_ANGLE_CONSTRUCTS = [
+    pytest.param('echo "$((1 <<\n2))"', id="dollar-shift-multiline"),
+    pytest.param('echo "$((a <<=\n2))"', id="dollar-assign-multiline"),
+    pytest.param('echo "$((1 << 2))"', id="dollar-shift-one-line"),
+    pytest.param('echo "$((a <<= 2))"', id="dollar-assign-one-line"),
+    pytest.param('echo "$( ((1 <<\n2)); printf INNER )"', id="arith-command-multiline"),
+    pytest.param('echo "$( ((1 << 2)); printf INNER )"', id="arith-command-one-line"),
+    pytest.param('echo "$[1 <<\n2]"', id="legacy-dollar-bracket-multiline"),
+    pytest.param('echo "$[1 << 2]"', id="legacy-dollar-bracket-one-line"),
+    pytest.param('cat <<< "ready"', id="here-string"),
+    pytest.param("echo '<<'", id="single-quoted"),
+    pytest.param('echo "<<"', id="double-quoted"),
+    pytest.param('echo "${v:-<<x}"', id="parameter-expansion"),
+    pytest.param(": # <<\necho ready", id="comment"),
+    pytest.param('echo "$(echo `printf "<<"`)"', id="backtick-in-substitution"),
+]
+_NON_HEREDOC_DENIED_AFTER = [_WIPE + "$HOME", "chmod -R 777 /", "git push origin main"]
+
+
+@pytest.mark.parametrize("construct", _NON_HEREDOC_DOUBLE_ANGLE_CONSTRUCTS)
+@pytest.mark.parametrize(
+    "action", _NON_HEREDOC_DENIED_AFTER, ids=["wipe-home", "chmod", "push-main"]
+)
+def test_non_heredoc_double_angle_brackets_do_not_hide_a_denied_command(construct, action):
+    assert is_denied(action) is not None
+    assert is_denied(f"{construct} && {action}") is not None
+
+
+_LIVE_ARITHMETIC_PARITY_CONSTRUCTS = [
+    pytest.param(
+        "echo \"$( echo '((' ; cat <<'EOF'\nit's done ))\nEOF\n)\" && {action}",
+        id="single-quoted-open",
+    ),
+    pytest.param(
+        'echo "$( echo "((" ; cat <<\'EOF\'\nit\'s done ))\nEOF\n)" && {action}',
+        id="double-quoted-open",
+    ),
+    pytest.param(
+        'echo "$(: # ((\ncat <<EOF\n))"\nEOF\n)" && {action}',
+        id="comment-open",
+    ),
+    pytest.param(
+        "echo \"$(echo $((1 << 2)); cat <<'EOF'\nit's done ))\nEOF\n)\" && {action}",
+        id="closed-arithmetic",
+    ),
+    pytest.param('echo "$((1 <<\n2))" && {action}', id="live-arithmetic"),
+    pytest.param('echo "$((echo A) ; ({action}))"', id="reparsed-command-substitution"),
+    # bash does not honour ``#`` as a comment inside ``$((``; a ``)`` after it reparses the
+    # construct as a command substitution, so the command on the next line still runs. The
+    # round-2 walk read the ``#)`` as a comment, held the ``((`` open to the final ``))``,
+    # and hid the command (a deny fail-open). These are read as live arithmetic on no bash.
+    pytest.param('echo "$(( a #)\n {action} ))"', id="comment-reparse-dollar-arith"),
+    pytest.param('echo "$( (( a #)\n {action} )) )"', id="comment-reparse-bare-arith"),
+    pytest.param('echo "$( (( a #\n {action} )) )"', id="comment-newline-bare-arith"),
+]
+
+
+@pytest.mark.parametrize("construct", _LIVE_ARITHMETIC_PARITY_CONSTRUCTS)
+@pytest.mark.parametrize(
+    "action", _NON_HEREDOC_DENIED_AFTER, ids=["wipe-home", "chmod", "push-main"]
+)
+def test_live_arithmetic_detection_keeps_denied_command_parity(construct, action):
+    assert bool(is_denied(construct.format(action=action))) is bool(is_denied(action))
+
+
+_DENY_CONSTRUCTS = [
+    pytest.param(template.format(op="<<'EOF'", body=body, end="EOF"), id=f"{ctx}-{body_id}")
+    for ctx, (template, _closers) in _HEREDOC_CONTEXTS.items()
+    for body_id, body in (("squote", "it's done"), ("close", "close ) paren"))
+]
+
+
+@pytest.mark.parametrize("construct", _DENY_CONSTRUCTS)
+@pytest.mark.parametrize("action", _DENIED_AFTER, ids=["wipe", "push-main", "imds"])
+def test_every_shell_deny_tier_still_denies_an_action_after_the_construct(construct, action):
+    from kiro_crew import hooks, security
+
+    denying = 0
+    for _name, attr in hooks.SHELL_DENY_TIERS:
+        tier = getattr(security, attr)
+        if tier(action):
+            denying += 1
+            assert tier(construct.replace("echo AFTER", action)), attr
+    assert denying
+
+
+_GENUINE_ARITHMETIC = [
+    'echo "$((16#ff))"',
+    'echo "$((1 << 2))"',
+    'echo "$((1 << 2\n))"',
+    'echo "$(( (1 + 2) * 3 ))"',
+]
+
+
+@pytest.mark.parametrize("text", _GENUINE_ARITHMETIC)
+def test_a_comment_rule_keeps_genuine_arithmetic_a_single_word(text):
+    # ``#`` is honoured as a comment only outside arithmetic, so the fix does not over-correct:
+    # a genuine ``$((…))`` stays one quoted word (no substitution read inside it), and a denied
+    # command after it is still reached.
+    commands = read_commands(text, nested=False, heredocs=True)
+    assert not [s for cmd in commands for s in cmd.steps if s.text == SUBST]
+    assert is_denied(text + " && git push origin main") is not None
+
+
+_ARITH_FUZZ_TOKENS = [
+    "$((",
+    "((",
+    "))",
+    ")",
+    "(",
+    "#",
+    "`",
+    '"',
+    "'",
+    "<<",
+    "a",
+    " ",
+    "\n",
+    "1",
+    "<",
+    ">",
+    "$",
+    ";",
+    "&&",
+]
+
+
+def _arith_fuzz(seed: int, count: int):
+    rng = random.Random(seed)
+    for _ in range(count):
+        yield "".join(rng.choice(_ARITH_FUZZ_TOKENS) for _ in range(rng.randint(2, 14)))
+
+
+def test_bounded_and_full_arithmetic_walks_agree_on_every_fuzz_string():
+    # ``_is_live_arithmetic_expansion`` stops the walk as soon as the leading span is decided.
+    # That early stop must give the same verdict as the full walk for every input, so the
+    # speed-up can never change which ``$((`` is read as arithmetic and which as a command.
+    from kiro_crew.security import shell_commands as _sc
+
+    for body in _arith_fuzz(20261129, 4000):
+        text = "$((" + body
+        bounded = any(s == 1 for s, _e in _sc._live_arithmetic_frames(text, first_only=True)[0])
+        full = any(s == 1 for s, _e in _sc._live_arithmetic_frames(text, first_only=False)[0])
+        assert bounded is full, repr(text)
+
+
+def test_the_arithmetic_walk_and_the_reader_agree_on_each_expansion():
+    # One source of truth: when the arithmetic walk calls a double-quoted ``$((`` live
+    # arithmetic, the reader keeps it as one word (no SUBST there); when it does not, the
+    # reader reads it as a substitution. The two must never disagree (the round-1/2 drift
+    # between ``_live_arithmetic_frames`` and the inline frame loop is what this guards).
+    from kiro_crew.security import shell_commands as _sc
+
+    for body in _arith_fuzz(777, 4000):
+        text = 'echo "$((' + body + '" ; echo DONE'
+        at = text.index("$((")
+        verdict = _sc._is_live_arithmetic_expansion(text, at)
+        starts = [
+            s.start
+            for cmd in read_commands(text, nested=True, heredocs=True)
+            for s in cmd.steps
+            if s.text == SUBST
+        ]
+        assert verdict is (at not in starts), repr(text)

@@ -1,0 +1,16 @@
++172
+The shared command reader ended a double-quoted `$(` at the first `)` the paren walk
+proved, so a quote or paren inside a here-document body in that substitution made it
+miss bash's own `)`, and every command after it was read as part of the substitution.
+The reader now closes such a `$(` with the heredoc-aware close the ssh floor's span
+reader already used (`_substitution_close`, shared by both and by the heredoc-body
+scan), and `_heredocs` keeps the paren-only close through a private flag. The
+heredoc-aware close reads a newline-aligned prefix that starts small and doubles, and
+checks each body and substitution that starts before the close (`_settled_in`), so a
+line of many such substitutions reads in linear time. A live quote- and comment-aware
+arithmetic frame walk (`_live_arithmetic_frames`) confirms which `<<` are shifts and
+whether a `$((...))` stays arithmetic. A `#` opens no comment inside an arithmetic `((`,
+as in bash, so `$(( a #` with a command on the next line reparses to a command
+substitution and the command is read, not hidden; the walk stops once the leading span
+is decided, so a line of many `"$((1))"` stays linear. Quoted, commented, and reparsed
+openers never suppress a real here-document or command substitution.
