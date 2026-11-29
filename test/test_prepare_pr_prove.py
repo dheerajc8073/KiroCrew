@@ -353,10 +353,70 @@ def test_split_hunks_repeats_the_file_header_for_each_hunk() -> None:
         "+d\n"
     )
     hunks = prove.split_hunks(patch)
-    assert [label for label, _ in hunks] == ["mod.py:1", "mod.py:20"]
-    for _, text in hunks:
+    assert [label for label, _, _ in hunks] == ["mod.py:1", "mod.py:20"]
+    for _, path, text in hunks:
+        assert path == "mod.py"
         assert text.startswith("diff --git a/mod.py b/mod.py")
         assert text.count("@@ -") == 1
+
+
+def test_split_hunks_keeps_a_file_with_no_hunk_as_one_patch() -> None:
+    """A binary file, a mode change and an empty file have no hunk, and are reverted whole."""
+    prove = _load_prove()
+    binary = (
+        "diff --git a/blob.bin b/blob.bin\n"
+        "index 1111111..2222222 100644\n"
+        "GIT binary patch\n"
+        "literal 9\n"
+        "QcmYdEOi4{qNKVUR000F94*&oF\n"
+        "\n"
+        "literal 9\n"
+        "QcmYdEOi4{qNKVUR000F94*&oF\n"
+        "\n"
+    )
+    mode = "diff --git a/run.sh b/run.sh\nold mode 100644\nnew mode 100755\n"
+    empty = (
+        "diff --git a/pkg/__init__.py b/pkg/__init__.py\n"
+        "new file mode 100644\n"
+        "index 0000000..e69de29\n"
+    )
+    text = (
+        "diff --git a/mod.py b/mod.py\n"
+        "index 1111111..2222222 100644\n"
+        "--- a/mod.py\n"
+        "+++ b/mod.py\n"
+        "@@ -1 +1 @@\n"
+        "-a\n"
+        "+b\n"
+    )
+
+    hunks = prove.split_hunks(binary + mode + empty + text)
+
+    assert hunks == [
+        ("blob.bin", "blob.bin", binary),
+        ("run.sh", "run.sh", mode),
+        ("pkg/__init__.py", "pkg/__init__.py", empty),
+        ("mod.py:1", "mod.py", text),
+    ]
+
+
+def test_split_hunks_breaks_lines_only_at_a_newline() -> None:
+    """A file git diffs as text, such as a binary file under a ``diff`` attribute, can hold
+    a carriage return, a form feed or another character splitlines() breaks on. A piece
+    after one of them that starts like a hunk or a file header is still the same line."""
+    prove = _load_prove()
+    patch = (
+        "diff --git a/blob.dat b/blob.dat\n"
+        "new file mode 100644\n"
+        "index 0000000..1111111\n"
+        "--- /dev/null\n"
+        "+++ b/blob.dat\n"
+        "@@ -0,0 +1,2 @@\n"
+        "+\x00\x01 weights\r@@ -1 +1 @@\x0c\x02\n"
+        "+\x1ediff --git a/x b/x\u2028end\n"
+    )
+
+    assert prove.split_hunks(patch) == [("blob.dat:1", "blob.dat", patch)]
 
 
 def test_pytest_runs_with_bytecode_writing_disabled(monkeypatch, tmp_path: Path) -> None:
@@ -761,11 +821,12 @@ def test_the_default_base_is_the_remote_branch_even_beside_a_local_namesake(
 
 
 # Each kind of changed path prove() classifies, beside a Python test the change adds or
-# edits. Every kind but a file on a test path is reverted. A revert of prose or a frontend
-# test that no test opens is unprovable, so a change whose other hunks are only those is a
+# edits. Every kind but a file on a test path is reverted, a file with no text hunk (binary
+# or empty) as a whole in both modes. A revert of prose, a frontend test or a media file
+# that no test opens is unprovable, so a change whose other hunks are only those is a
 # test-only change; an uncaught config or code revert still reads NOT_PROVEN. A test that
-# opens the prose or the frontend test either catches its revert, which proves the change,
-# or misses it, which reads NOT_PROVEN like any weak test.
+# opens the prose, the frontend test or the media file either catches its revert, which
+# proves the change, or misses it, which reads NOT_PROVEN like any weak test.
 _ADDED_TEST = (
     "from mod import last_char\n\n\ndef test_smoke():\n    assert last_char('abc') == 'b'\n\n\n"
     "def test_more():\n    assert last_char('xy') == 'x'\n"
@@ -776,7 +837,18 @@ _FIXED_TEST = (
 _FIXED_MOD = "def last_char(s):\n    return s[len(s) - 1]\n"
 _TEST_ONLY_LINE = "Proof: not provable -- test-only change"
 _READER_PROVEN_LINE = "Proof: PROVEN test_mod.py::test_reads_the_file (head "
+_FIXED_LINE = "Proof: PROVEN test_mod.py::test_last (head "
 _FRONTEND_TEST = {"website/src/thing.test.ts": "export {};\n"}
+_SCREENSHOT = {"temp-screenshots/after.png": b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x01\x02"}
+_RECORDING = {"temp-screenshots/flow.webm": b"\x1aE\xdf\xa3\x00\x00\x00\x00webm\x00"}
+_WINDOWS_ICON = {"website/electron/icon.ico": b"\x00\x00\x01\x00\x01\x00\x10\x10\x00\x00\x01\x00"}
+_INSTALLER_BITMAP = {
+    "packaging/installer-assets/header.bmp": b"BM:\x00\x00\x00\x00\x00\x00\x006\x00"
+}
+_ICON_PATH = "website/public/icon.svg"
+_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"/>\n'
+# A NUL byte is what makes git treat a file as binary.
+_BLOB = b"\x00\x01 model weights \x02"
 
 
 def _a_test_that_reads(relative: str, word: str) -> str:
@@ -800,11 +872,24 @@ def _a_test_that_only_opens(relative: str) -> str:
     )
 
 
-def _commit_files(repo: Path, files: dict[str, str]) -> None:
-    for name, text in files.items():
+def _a_test_that_reads_bytes(relative: str, data: bytes) -> str:
+    """A test module whose one test passes only while *relative* holds exactly *data*."""
+    return (
+        "from pathlib import Path\n\n\n"
+        "def test_reads_the_file():\n"
+        f"    path = Path(__file__).parent / {relative!r}\n"
+        f"    assert path.exists() and path.read_bytes() == {data!r}\n"
+    )
+
+
+def _commit_files(repo: Path, files: dict[str, str | bytes]) -> None:
+    for name, content in files.items():
         path = repo / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content, encoding="utf-8")
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "a test change and one other kind of hunk")
 
@@ -882,13 +967,73 @@ def _commit_files(repo: Path, files: dict[str, str]) -> None:
         pytest.param(
             {"test_mod.py": _FIXED_TEST, "mod.py": _FIXED_MOD},
             EXIT_PROVEN,
-            "Proof: PROVEN test_mod.py::test_last (head ",
+            _FIXED_LINE,
             id="code",
+        ),
+        pytest.param(
+            {"test_mod.py": _ADDED_TEST, **_SCREENSHOT},
+            EXIT_NOTHING_TO_PROVE,
+            _TEST_ONLY_LINE,
+            id="screenshot",
+        ),
+        pytest.param(
+            {"test_mod.py": _ADDED_TEST, "README.md": "notes\n", **_SCREENSHOT},
+            EXIT_NOTHING_TO_PROVE,
+            _TEST_ONLY_LINE,
+            id="screenshot-and-prose",
+        ),
+        pytest.param(
+            {"test_mod.py": _FIXED_TEST, "mod.py": _FIXED_MOD, **_SCREENSHOT},
+            EXIT_PROVEN,
+            _FIXED_LINE,
+            id="screenshot-beside-code",
+        ),
+        pytest.param(
+            {"test_mod.py": _ADDED_TEST, **_RECORDING},
+            EXIT_NOTHING_TO_PROVE,
+            _TEST_ONLY_LINE,
+            id="recording",
+        ),
+        pytest.param(
+            {"test_mod.py": _ADDED_TEST, **_WINDOWS_ICON},
+            EXIT_NOTHING_TO_PROVE,
+            _TEST_ONLY_LINE,
+            id="windows-icon",
+        ),
+        pytest.param(
+            {"test_mod.py": _ADDED_TEST, **_INSTALLER_BITMAP},
+            EXIT_NOTHING_TO_PROVE,
+            _TEST_ONLY_LINE,
+            id="bitmap",
+        ),
+        pytest.param(
+            {"test_mod.py": _a_test_that_reads(_ICON_PATH, "<svg"), _ICON_PATH: _ICON},
+            EXIT_PROVEN,
+            _READER_PROVEN_LINE,
+            id="shipped-svg-a-test-reads",
+        ),
+        pytest.param(
+            {"test_mod.py": _a_test_that_reads_bytes("blob.bin", _BLOB), "blob.bin": _BLOB},
+            EXIT_PROVEN,
+            _READER_PROVEN_LINE,
+            id="binary-a-test-reads",
+        ),
+        pytest.param(
+            {"test_mod.py": _ADDED_TEST, "blob.bin": _BLOB},
+            EXIT_NOT_PROVEN,
+            None,
+            id="binary-no-test-reads",
+        ),
+        pytest.param(
+            {"test_mod.py": _a_test_that_reads("pkg/__init__.py", ""), "pkg/__init__.py": ""},
+            EXIT_PROVEN,
+            _READER_PROVEN_LINE,
+            id="empty-file-a-test-needs",
         ),
     ],
 )
 def test_each_kind_of_hunk_beside_a_test_change(
-    tmp_path: Path, files: dict[str, str], expected_exit: int, expected_line, mode
+    tmp_path: Path, files: dict[str, str | bytes], expected_exit: int, expected_line, mode
 ) -> None:
     repo = _repo(tmp_path)
     _commit_files(repo, files)
@@ -968,3 +1113,328 @@ def test_a_report_that_cannot_name_what_was_opened_is_an_environment_error(
         with pytest.raises(EnvironmentError):
             prove.read_opened(report)
     assert prove.read_opened(readable) == ["NOTES.md"]
+
+
+def test_media_is_production_that_needs_no_python_test() -> None:
+    prove = _load_prove()
+    media = [
+        "temp-screenshots/after.PNG",
+        "website/public/icon.svg",
+        "a.jpg",
+        "b.jpeg",
+        "c.gif",
+        "d.webp",
+        "e.webm",
+        "f.mp4",
+        "g.MOV",
+        "website/electron/icon.ico",
+        "installer-header.BMP",
+    ]
+
+    prod, tests = prove.classify([*media, "blob.bin", "mod.py", "test_mod.py"])
+
+    assert prod == [*media, "blob.bin", "mod.py"]
+    assert tests == ["test_mod.py"]
+    assert all(prove.needs_no_python_test(p) and prove.is_docs_or_config(p) for p in media)
+    assert not prove.needs_no_python_test("blob.bin")
+    assert not prove.is_docs_or_config("blob.bin")
+
+
+def test_docs_with_a_screenshot_and_no_test_print_the_docs_reason(tmp_path: Path) -> None:
+    repo = _repo(tmp_path)
+    _commit_files(repo, {"README.md": "the new flow\n", **_SCREENSHOT})
+
+    r = _run(repo)
+
+    assert r.returncode == EXIT_NOTHING_TO_PROVE, r.stdout + r.stderr
+    assert r.stdout.rstrip().splitlines()[-1] == "Proof: not provable -- docs or config only"
+
+
+# Big enough that one changed line keeps git's rename detection, which needs half the
+# lines to match.
+_LIMITS = "".join(f"key{n} = {n}\n" for n in range(12)) + "max = 9\n"
+_PNG = _SCREENSHOT["temp-screenshots/after.png"]
+
+
+def _a_test_that_the_old_path_is_gone(relative: str) -> str:
+    """A test module whose one test passes only while *relative* does not exist."""
+    return (
+        "from pathlib import Path\n\n\n"
+        "def test_the_old_path_is_gone():\n"
+        f"    assert not (Path(__file__).parent / {relative!r}).exists()\n"
+    )
+
+
+@pytest.mark.parametrize("mode", [(), ("--per-hunk",)], ids=["whole-diff", "per-hunk"])
+@pytest.mark.parametrize(
+    ("old", "new", "before", "after", "test", "expected_exit", "expected_line"),
+    [
+        pytest.param(
+            "limits.cfg",
+            "config/limits.cfg",
+            _LIMITS,
+            _LIMITS,
+            _a_test_that_the_old_path_is_gone("limits.cfg"),
+            EXIT_PROVEN,
+            "Proof: PROVEN test_mod.py::test_the_old_path_is_gone (head ",
+            id="renamed-file",
+        ),
+        pytest.param(
+            "limits.cfg",
+            "config/limits.cfg",
+            _LIMITS,
+            _LIMITS.replace("max = 9", "max = 10"),
+            _a_test_that_the_old_path_is_gone("limits.cfg"),
+            EXIT_PROVEN,
+            "Proof: PROVEN test_mod.py::test_the_old_path_is_gone (head ",
+            id="renamed-file-with-a-change",
+        ),
+        pytest.param(
+            "docs/old.png",
+            "docs/new.png",
+            _PNG,
+            _PNG,
+            _ADDED_TEST,
+            EXIT_NOTHING_TO_PROVE,
+            _TEST_ONLY_LINE,
+            id="renamed-image",
+        ),
+    ],
+)
+def test_a_renamed_file_is_reverted_as_a_rename(
+    tmp_path: Path,
+    old: str,
+    new: str,
+    before: str | bytes,
+    after: str | bytes,
+    test: str,
+    expected_exit: int,
+    expected_line: str,
+    mode,
+) -> None:
+    """The revert brings the former path back, so a test that it is gone catches it."""
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    _commit_files(repo, {old: before})
+    _git(repo, "checkout", "-q", "-B", "feature")
+    (repo / old).unlink()
+    _commit_files(repo, {new: after, "test_mod.py": test})
+
+    r = _run(repo, *mode)
+
+    assert r.returncode == expected_exit, r.stdout + r.stderr
+    assert r.stdout.rstrip().splitlines()[-1].startswith(expected_line), r.stdout
+
+
+def test_changed_paths_names_a_rename_by_its_new_path_and_keeps_the_former_one(
+    tmp_path: Path,
+) -> None:
+    prove = _load_prove()
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    _commit_files(repo, {"limits.cfg": _LIMITS})
+    _git(repo, "checkout", "-q", "-B", "feature")
+    base = prove._git_ok(["rev-parse", "HEAD"], repo).strip()
+    (repo / "limits.cfg").unlink()
+    _commit_files(repo, {"config/limits.cfg": _LIMITS, "test_mod.py": _ADDED_TEST})
+
+    changed, renamed_from = prove.changed_paths(repo, base, "HEAD")
+
+    assert sorted(changed) == ["config/limits.cfg", "test_mod.py"]
+    assert renamed_from == {"config/limits.cfg": "limits.cfg"}
+
+
+@pytest.mark.parametrize("mode", [(), ("--per-hunk",)], ids=["whole-diff", "per-hunk"])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("color.ui", "always"),
+        ("diff.noprefix", "true"),
+        ("apply.whitespace", "error"),
+        ("diff.context", "0"),
+        ("GIT_DIFF_OPTS", "-u0"),
+    ],
+)
+def test_the_callers_diff_and_apply_settings_do_not_shape_the_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str, value: str, mode
+) -> None:
+    """A colored or prefix-less diff is no patch, apply.whitespace=error refuses one that
+    brings back the trailing space the fix removed, and git apply refuses a diff with no
+    context lines, which diff.context=0 or ``GIT_DIFF_OPTS`` in the caller's environment
+    asks for. The fixed line is not the file's last, as git applies a hunk with no
+    context at the end of a file."""
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    after_the_fix = "\n\nVERSION = 1\n"
+    _commit_files(
+        repo, {"mod.py": "def last_char(s):\n    return s[len(s) - 2]  \n" + after_the_fix}
+    )
+    _git(repo, "checkout", "-q", "-B", "feature")
+    _commit_files(repo, {"mod.py": _FIXED_MOD + after_the_fix, "test_mod.py": _FIXED_TEST})
+    if key.isupper():
+        monkeypatch.setenv(key, value)
+    else:
+        _git(repo, "config", key, value)
+
+    r = _run(repo, *mode)
+
+    assert r.returncode == EXIT_PROVEN, r.stdout + r.stderr
+    assert r.stdout.rstrip().splitlines()[-1].startswith(_FIXED_LINE), r.stdout
+
+
+@pytest.mark.parametrize("mode", [(), ("--per-hunk",)], ids=["whole-diff", "per-hunk"])
+@pytest.mark.parametrize("driver", ["diff.external", "textconv"])
+def test_the_callers_diff_drivers_do_not_shape_the_patch(tmp_path: Path, driver: str, mode) -> None:
+    """diff.external replaces the patch with a program's output, and a textconv filter
+    replaces each side with its converted text; git apply can reverse neither."""
+    repo = _repo(tmp_path)
+    _commit_files(repo, {"mod.py": _FIXED_MOD, "test_mod.py": _FIXED_TEST})
+    if driver == "textconv":
+        info = repo / ".git" / "info"
+        info.mkdir(parents=True, exist_ok=True)
+        (info / "attributes").write_text("*.py diff=shout\n", encoding="utf-8")
+        _git(repo, "config", "diff.shout.textconv", "echo")
+    else:
+        _git(repo, "config", "diff.external", "echo")
+
+    r = _run(repo, *mode)
+
+    assert r.returncode == EXIT_PROVEN, r.stdout + r.stderr
+    assert r.stdout.rstrip().splitlines()[-1].startswith(_FIXED_LINE), r.stdout
+
+
+def test_the_callers_inter_hunk_context_does_not_merge_hunks_per_hunk_judges(
+    tmp_path: Path,
+) -> None:
+    """diff.interHunkContext would join the caught fix with an unrelated change ten lines
+    below it into one hunk, and the fix's test would then read as catching both."""
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    below = "\n" * 10 + "LIMIT = 1\n"
+    _commit_files(repo, {"mod.py": "def last_char(s):\n    return s[len(s) - 2]\n" + below})
+    _git(repo, "checkout", "-q", "-B", "feature")
+    _commit_files(
+        repo,
+        {
+            "mod.py": _FIXED_MOD + below.replace("LIMIT = 1", "LIMIT = 2"),
+            "test_mod.py": _FIXED_TEST,
+        },
+    )
+    _git(repo, "config", "diff.interHunkContext", "50")
+
+    r = _run(repo, "--per-hunk")
+
+    assert r.returncode == EXIT_NOT_PROVEN, r.stdout + r.stderr
+    assert "uncaught: mod.py:" in r.stdout, r.stdout
+
+
+@pytest.mark.parametrize("mode", [(), ("--per-hunk",)], ids=["whole-diff", "per-hunk"])
+def test_the_callers_diff_renames_does_not_split_a_rename(tmp_path: Path, mode) -> None:
+    """diff.renames=false would list a renamed file as a delete and an add, and reverting
+    the add alone leaves the former path missing."""
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    _commit_files(repo, {"limits.cfg": _LIMITS})
+    _git(repo, "checkout", "-q", "-B", "feature")
+    (repo / "limits.cfg").unlink()
+    _commit_files(
+        repo,
+        {
+            "config/limits.cfg": _LIMITS.replace("max = 9", "max = 10"),
+            "test_mod.py": _a_test_that_the_old_path_is_gone("limits.cfg"),
+        },
+    )
+    _git(repo, "config", "diff.renames", "false")
+
+    r = _run(repo, *mode)
+
+    assert r.returncode == EXIT_PROVEN, r.stdout + r.stderr
+    assert (
+        r.stdout.rstrip()
+        .splitlines()[-1]
+        .startswith("Proof: PROVEN test_mod.py::test_the_old_path_is_gone (head ")
+    ), r.stdout
+
+
+def test_the_callers_diff_renames_does_not_list_a_renamed_test_as_deleted(
+    tmp_path: Path,
+) -> None:
+    """diff.renames=false would list the renamed test as a delete and an add, and the
+    deleted path, run as a changed test, would make the baseline read red."""
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    unchanged = "\n\ndef test_other():\n    assert last_char('aa') == 'a'\n"
+    base_test = (repo / "test_mod.py").read_text(encoding="utf-8")
+    _commit_files(repo, {"test_mod.py": base_test + unchanged})
+    _git(repo, "checkout", "-q", "-B", "feature")
+    (repo / "test_mod.py").unlink()
+    _commit_files(repo, {"mod.py": _FIXED_MOD, "test_last_char.py": _FIXED_TEST + unchanged})
+    _git(repo, "config", "diff.renames", "false")
+
+    r = _run(repo)
+
+    assert r.returncode == EXIT_PROVEN, r.stdout + r.stderr
+    assert (
+        r.stdout.rstrip()
+        .splitlines()[-1]
+        .startswith("Proof: PROVEN test_last_char.py::test_last (head ")
+    ), r.stdout
+
+
+@pytest.mark.parametrize("mode", [(), ("--per-hunk",)], ids=["whole-diff", "per-hunk"])
+def test_the_callers_copy_detection_does_not_reach_the_revert(tmp_path: Path, mode) -> None:
+    """diff.renames=copies would print the new file as a copy of the one the change edits,
+    and git apply refuses to reverse a copy onto a path that exists."""
+    repo = _repo(tmp_path)
+    _git(repo, "checkout", "-q", "main")
+    _commit_files(repo, {"settings.cfg": _LIMITS})
+    _git(repo, "checkout", "-q", "-B", "feature")
+    _commit_files(
+        repo,
+        {
+            "settings.cfg": _LIMITS.replace("max = 9", "max = 10"),
+            "defaults.cfg": _LIMITS,
+            "test_mod.py": (
+                "from pathlib import Path\n\n\n"
+                "def test_reads_both_files():\n"
+                "    here = Path(__file__).parent\n"
+                "    assert 'max = 10' in (here / 'settings.cfg').read_text(encoding='utf-8')\n"
+                "    assert (here / 'defaults.cfg').exists()\n"
+            ),
+        },
+    )
+    _git(repo, "config", "diff.renames", "copies")
+
+    r = _run(repo, *mode)
+
+    assert r.returncode == EXIT_PROVEN, r.stdout + r.stderr
+    assert (
+        r.stdout.rstrip()
+        .splitlines()[-1]
+        .startswith("Proof: PROVEN test_mod.py::test_reads_both_files (head ")
+    ), r.stdout
+
+
+@pytest.mark.parametrize("mode", [(), ("--per-hunk",)], ids=["whole-diff", "per-hunk"])
+def test_a_binary_file_the_callers_attributes_diff_as_text_is_reverted(
+    tmp_path: Path, mode
+) -> None:
+    """A ``* -filter diff`` pin in .git/info/attributes makes git diff a binary file as
+    text, and the file's bytes then hold characters splitlines() breaks on."""
+    repo = _repo(tmp_path)
+    info = repo / ".git" / "info"
+    info.mkdir(parents=True, exist_ok=True)
+    (info / "attributes").write_text("* -filter diff\n", encoding="utf-8")
+    data = b"\x00\x01 weights\r@@ -1 +1 @@\x0c\x02\n"
+    _commit_files(
+        repo,
+        {
+            "model/weights.bin": data,
+            "test_mod.py": _a_test_that_reads_bytes("model/weights.bin", data),
+        },
+    )
+
+    r = _run(repo, *mode)
+
+    assert r.returncode == EXIT_PROVEN, r.stdout + r.stderr
+    assert r.stdout.rstrip().splitlines()[-1].startswith(_READER_PROVEN_LINE), r.stdout
