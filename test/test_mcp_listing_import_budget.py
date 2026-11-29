@@ -147,11 +147,17 @@ FORBIDDEN_BEFORE_THE_LIST = (
 #: Raised by 1 for ``mcp-core`` (507 to 508): the AWS access tool's declaration lives in
 #: its own ``kiro_crew.mcp_tools.catalog.aws_access``, which the core listing loads from
 #: ``mcp_tools.DOMAIN_MODULES`` like every other domain.
+#: Raised by 2 for each server by this PR (ssh-to-self floor): ``shell_normalizer_quote_pairs``
+#: (the empty-quote collapse) and ``shell_normalizer_protected`` (the moved substitution
+#: reader); both load through ``_OWNERS`` when the ssh floor is imported, before tool listing.
+#: Raised by 1 more for each server by this PR: ``argv_floor_ssh_case`` holds the ``case``
+#: statement reading, split out of ``argv_floor_ssh`` to keep it under the line cap; it loads
+#: through ``_OWNERS`` with the rest of the ssh floor.
 PACKAGE_MODULE_CEILING = {
-    "mcp-core": 508,
-    "mcp-cron": 373,
-    "mcp-guide": 367,
-    "mcp-mate": 370,
+    "mcp-core": 511,
+    "mcp-cron": 376,
+    "mcp-guide": 370,
+    "mcp-mate": 373,
 }
 
 #: The modules that read the two live values in the spawn tools' descriptions. They are
