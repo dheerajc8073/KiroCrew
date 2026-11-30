@@ -33,6 +33,10 @@ sandboxed backend is reverse-proxied at ``/apps/dev-fleet/api/``):
     gate. It runs here for a different reason than the pointer: the pod certifies
     only a caller in the gateway's own namespaces, so a mint from the sandboxed
     backend is always refused (``member_owner_token_refused``).
+``POST pod-venv-record``
+    Record a worktree's venv as built by Provision, so a pod may start from it
+    (``pod_trust``). Same owner-only gate: the record lives in the sealed
+    ``host-exec-grants/`` directory, which only this process can write.
 ``GET live-target``
     The pointer-state read broker: ``{live, staged, staged_cancel_available,
     previous, live_verified}`` as
@@ -67,11 +71,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 from typing import Any, Awaitable, Callable
 
 from aiohttp import web
 
-from kiro_crew.apps.builtins.dev_fleet import live, repository, runtime
+from kiro_crew.apps.builtins.dev_fleet import live, pod_trust, repository, runtime
 from kiro_crew.apps.manager import is_app_enabled
 from kiro_crew.dashboard.handlers._shared import (
     read_bounded_json,
@@ -207,6 +212,10 @@ async def handle_live_target(request: web.Request) -> web.Response:
             status=403,
         )
     fresh = request.query.get("fresh", "") in ("1", "true", "yes")
+    # The backend calls this from its first poll on, so an install that turns Dev
+    # Fleet on records its pod trust baseline here before any pod start reads it.
+    # Gateway state only: nothing in this request steers what is recorded.
+    await pod_trust.adopt_existing()
     # ``pointer_state`` is gateway-local here (the provider is only installed in the
     # backend): it reads and validates the pointer file and resolves paths, all
     # synchronous filesystem work, so it runs on the executor rather than the loop.
@@ -458,6 +467,62 @@ async def handle_pod_token(request: web.Request) -> web.Response:
     return web.json_response(result)
 
 
+#: A venv identity as ``pod_trust.venv_identity`` prints it: a SHA-256 hex digest.
+_IDENTITY_RE = re.compile(r"[0-9a-f]{64}")
+
+
+@_require_enabled
+@_require_owner_human("dev_fleet_pod_venv_record")
+async def handle_pod_venv_record(request: web.Request) -> web.Response:
+    """POST /api/apps/dev-fleet/pod-venv-record — body ``{name, identity}``; answers ``{ok}``.
+
+    The owner's page sends this when a Provision the backend ran ends with exit 0,
+    with the venv identity the backend saw at that finish. The gateway records the
+    venv only while it still has that identity (``pod_trust``), and only the gateway
+    can write the sealed record. OWNER-ONLY and refused for every app
+    principal: Dev Fleet's own token is readable by the build children it would
+    vouch for.
+    """
+    body, err = await read_bounded_json(request)
+    if err is not None:
+        return err
+    assert body is not None
+    name = body.get("name")
+    if not isinstance(name, str) or not name or "\x00" in name or len(name) > _MAX_POD_NAME_LEN:
+        return web.json_response(
+            {
+                "ok": False,
+                "code": "invalid_name",
+                "error": f"'name' must be a non-empty string of at most "
+                f"{_MAX_POD_NAME_LEN} characters without NUL bytes",
+            },
+            status=400,
+        )
+    identity = body.get("identity")
+    if not isinstance(identity, str) or not _IDENTITY_RE.fullmatch(identity):
+        return web.json_response(
+            {
+                "ok": False,
+                "code": "invalid_identity",
+                "error": "'identity' must be the venv identity the Provision run reported",
+            },
+            status=400,
+        )
+    refused = await _ensure_repo()
+    if refused is not None:
+        return refused
+    try:
+        ok, why = await pod_trust.record_venv(name, identity)
+    except repository.RepoUnavailable as exc:
+        ok, why = False, f"Dev Fleet main checkout unavailable: {exc}"
+    if ok:
+        _audit(request, "dev_fleet_pod_venv_record", {"ok": True}, target=name)
+        return web.json_response({"ok": True})
+    error = runtime._redact(why)
+    _audit(request, "dev_fleet_pod_venv_record", {"ok": False, "error": error}, target=name)
+    return web.json_response({"ok": False, "code": "venv_not_recorded", "error": error}, status=409)
+
+
 #: Result ``code``s that are a 503 (no OS sandbox backend, so a step did not run)
 #: rather than a 409 the caller can act on. The action answers ``sandbox_unavailable``
 #: whichever step met the missing backend -- a network read, the fetch or a strict
@@ -575,6 +640,10 @@ def _audit_granted(request: web.Request, operation: str, *, resources: str, outc
 
 def register_routes(app: web.Application) -> None:
     """Register this app's in-gateway routes (``_mod.register_routes(app)`` contract)."""
+    # Runs at every gateway start, before Dev Fleet can be turned on in this process:
+    # the empty pod trust record it leaves is how a later first enable is told apart
+    # from an upgrade.
+    pod_trust.mark_fresh_baseline()
     app.router.add_get(f"{API_PREFIX}/live-target", handle_live_target)
     app.router.add_post(f"{API_PREFIX}/live-target/removal-lease", handle_removal_lease_acquire)
     app.router.add_put(f"{API_PREFIX}/live-target/removal-lease", handle_removal_lease_renew)
@@ -582,6 +651,7 @@ def register_routes(app: web.Application) -> None:
     app.router.add_post(f"{API_PREFIX}/restart-gateway", handle_restart_gateway)
     app.router.add_post(f"{API_PREFIX}/make-live", handle_make_live)
     app.router.add_post(f"{API_PREFIX}/pod-token", handle_pod_token)
+    app.router.add_post(f"{API_PREFIX}/pod-venv-record", handle_pod_venv_record)
     app.router.add_post(f"{API_PREFIX}/create-release-worktree", handle_create_release_worktree)
 
 
@@ -592,6 +662,7 @@ __all__ = (
     "handle_live_target",
     "handle_make_live",
     "handle_pod_token",
+    "handle_pod_venv_record",
     "handle_removal_lease_acquire",
     "handle_removal_lease_release",
     "handle_removal_lease_renew",

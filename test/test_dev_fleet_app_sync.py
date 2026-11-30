@@ -662,12 +662,12 @@ async def test_provision_reattach_ids_expose_running_and_failed_runs():
 
 
 @pytest.mark.asyncio
-async def test_provision_reattach_ids_omit_successful_and_evicted_runs():
+async def test_provision_reattach_ids_keep_successful_and_omit_evicted_runs():
     with (
         patch.dict(
             mod._PROVISION_INFLIGHT,
             {
-                # Success: nothing to reattach — the fleet row shows the built state.
+                # Success: kept until the page records the venv and dismisses it.
                 "wt-ok": "rid-ok",
                 # Evicted from the bounded run registry: output is unfetchable.
                 "wt-gone": "rid-gone",
@@ -683,4 +683,4 @@ async def test_provision_reattach_ids_omit_successful_and_evicted_runs():
         ),
     ):
         rids = await mod._provision_reattach_ids()
-    assert rids == {}
+    assert rids == {"wt-ok": "rid-ok"}

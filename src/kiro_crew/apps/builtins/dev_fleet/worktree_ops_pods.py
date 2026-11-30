@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, TypeGuard
 
 from kiro_crew import hooks, platform_compat
-from kiro_crew.apps.builtins.dev_fleet import fleet_state, live, repository, runtime
+from kiro_crew.apps.builtins.dev_fleet import fleet_state, live, pod_trust, repository, runtime
 from kiro_crew.executors import subprocess_executor
 from kiro_crew.loop_lock import LoopBoundLock
 from kiro_crew.pod.config import SYSTEMCTL_STOP_WAIT_SECS
@@ -386,7 +386,7 @@ async def _pod_start(name: str, verb: str, extra: list[str]) -> dict:
 
 
 async def _pod_up_locked(name: str, verb: str = "up", extra: list[str] | None = None) -> dict:
-    guard = await _pod_checkout_guard(name)
+    guard = await _pod_checkout_guard(name) or await pod_trust.start_refusal(name)
     if guard:
         return {"ok": False, "error": guard}
     # Resolve the node toolchain off the loop before building the pod env:
@@ -408,6 +408,12 @@ async def _pod_up_locked(name: str, verb: str = "up", extra: list[str] | None = 
         if target is None:
             return {"ok": False, "error": ferr or f"unknown worktree: {name!r}"}
         expected_checkout = target["path"]
+        # Pin the checkout the trust gate just checked, so the CLI boots that one:
+        # with no pin it would resolve the name through `git worktree list`, where
+        # another worktree's branch can claim the same name.
+        pin_error = await pod_trust.pin_checked_checkout(cfg, name, expected_checkout)
+        if pin_error:
+            return {"ok": False, "error": runtime._redact(pin_error)}
         # `pod restart` never mints, so it takes no --no-token.
         if verb == "up":
             cmd.append("--no-token")
@@ -711,6 +717,9 @@ async def _pod_provision(name: str) -> dict:
                 running = runtime._RUNS.get(prev, {}).get("status") == "running"
             if running:
                 return {"ok": False, "error": "provision already running", "run_id": prev}
+        refusal = await pod_trust.prepare_provision(name)
+        if refusal:
+            return {"ok": False, "error": runtime._redact(refusal)}
         await runtime._warm_build_path()
         p_argv, p_env, p_cleanup = await shielded_prepare_off_loop(
             functools.partial(
@@ -732,10 +741,51 @@ async def _pod_provision(name: str) -> dict:
             # materially changes disk use: drop the disk cache's freshness
             # stamp at every terminal state so the next /disk poll
             # re-aggregates instead of serving pre-provision totals.
-            on_finish=fleet_state._disk_invalidate,
+            on_finish=functools.partial(_after_provision, name),
         )
         fleet_state._PROVISION_INFLIGHT[name] = rid
     return {"ok": True, "run_id": rid}
+
+
+#: Tasks a provision's finish started, held so none is collected.
+_RECORD_TASKS: set[asyncio.Task] = set()
+
+
+def _after_provision(name: str) -> None:
+    """``on_finish`` of a Dev Fleet provision: drop the disk cache, then note the venv.
+
+    In the gateway a success is recorded at once. The backend cannot write the sealed
+    record, so it keeps the identity it saw at the finish on the run, and the owner's
+    page hands that to ``POST pod-venv-record``; the gateway records it only while the
+    venv still matches, so files changed after the run are never certified.
+    """
+    fleet_state._disk_invalidate()
+    task = asyncio.get_running_loop().create_task(_on_provisioned(name))
+    _RECORD_TASKS.add(task)
+    task.add_done_callback(_RECORD_TASKS.discard)
+
+
+async def _on_provisioned(name: str) -> None:
+    # The provision lock is held until the run id is recorded, so it is set here.
+    async with fleet_state._PROVISION_LOCK:
+        rid = fleet_state._PROVISION_INFLIGHT.get(name)
+    async with runtime._RUNS_LOCK:
+        succeeded = rid is not None and runtime._RUNS.get(rid, {}).get("exit_code") == 0
+    if not succeeded:
+        return
+    try:
+        if live.running_in_backend():
+            identity = await pod_trust.current_identity(name)
+            async with runtime._RUNS_LOCK:
+                run = runtime._RUNS.get(rid or "")
+                if run is not None:
+                    run["venv_identity"] = identity
+            return
+        ok, why = await pod_trust.record_venv(name)
+    except repository.RepoUnavailable as exc:
+        ok, why = False, str(exc)
+    if not ok:
+        runtime.logger.warning("dev-fleet: provisioned venv not recorded: %s", runtime._redact(why))
 
 
 #: Output lines a provision status answer carries, newest last.

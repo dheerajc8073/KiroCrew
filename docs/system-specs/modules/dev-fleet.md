@@ -345,6 +345,7 @@ human and any other app's token are refused:
 | `POST /api/apps/dev-fleet/restart-gateway` | — | Restart the live gateway through its service-manager backend; returns the pre-restart `start_id` for the restart handshake |
 | `POST /api/apps/dev-fleet/make-live` | `{path, dry_run?, undo?, expected_staged?}` | Repoint the live gateway at another worktree (see Make Live); a real cutover returns `start_id` for the restart handshake |
 | `POST /api/apps/dev-fleet/pod-token` | `{name}` | Mint the pod's 2h dashboard token for the row's Open button; answers `{ok, token, url}`. Here because the pod's `/api/token/local` certifies only a caller in the gateway's own namespaces (see *Token mint runs in the gateway*), so a mint from the sandboxed backend is always refused. App tokens are refused because Dev Fleet's is readable by every build child in the backend's namespace, and a pod runs outside the sandbox |
+| `POST /api/apps/dev-fleet/pod-venv-record` | `{name}` | Record the worktree's venv as built by Provision, so a pod may start from it (see *A start boots only a registered checkout and a venv Provision built*); answers `{ok}`, or a 409 `{ok: false, error}` when the checkout is not registered or the venv is missing or stale. The page sends it when the backend's Provision exits 0. Here because the record is in `host-exec-grants/`, which only the gateway writes. Owner-only; every app token refused, Dev Fleet's included, since its build children could read it |
 | `POST /api/apps/dev-fleet/create-release-worktree` | — | Create `release-channel-stable` detached at the newest stable release the remote advertises (see *Create release worktree*); answers `{ok, path, name, version, ref, oid}` or a refusal `{ok: false, code, error}`. Here, not in the backend, because the checkout reads the repo's own `.git/config` and follows `include.path`, so it must run at a strict tier with credentials bind-masked — which only a gateway-driven spawn gets. Owner-only; every app token refused |
 | `GET /api/apps/dev-fleet/live-target` | `?fresh=1` | The pointer-state read broker `{live, staged, staged_cancel_available, previous, live_verified}` (`previous` is the pointer's validated one-level undo target, so the fleet's Undo banner needs no pointer read of its own; `live_verified` is false when `live` is the pointer's target taken on trust because a packaged gateway has no running checkout to compare it with) — admits ONLY Dev Fleet's own app token (how the sandboxed backend learns which row is live); a dashboard human and any other app's token are refused |
 | `POST /api/apps/dev-fleet/live-target/removal-lease` | `{path}` | Lease a worktree before `git worktree remove`, so a cutover or a gateway restart cannot land mid-deletion; answers `{ok, granted, token}`, refused while a cutover is in flight. The token is the capability to renew or release |
@@ -546,6 +547,52 @@ Contract:
 
 - **Gated on the app's host-exec grant** (`_require_enabled` reads `host_exec_granted`, which the gateway writes on an owner enable, not the agent-writable `installed.json`), since routes are
   registered at startup and Dev Fleet ships `defaultEnabled: false`.
+- **A start boots only a registered checkout and a venv Provision built**
+  (`pod_trust.start_refusal`, called from `worktree_ops_pods._pod_up_locked`, which
+  every Dev Fleet start reaches: these routes, the dashboard's Up and Restart, and
+  Windows' down-then-up restart). The main checkout is registered when the owner set
+  it (`KIROCREW_DEVFLEET_REPO`, `dev_fleet.repo_path`), when it is the checkout the
+  gateway runs from, or when the gateway recorded it. The worktree's venv must be
+  current (`provision.has_venv`) and match the identity recorded when a Provision
+  succeeded: the `kirocrew` entry point, `pyvenv.cfg`, and the venv's `python` plus
+  the interpreter the entry point names, each followed through its links while their
+  resolved directory stays inside the venv (a link leaving it counts by its text, so
+  a system or Homebrew patch update does not void it; a copied launcher counts by its
+  bytes). Only regular files of at most 64 MiB are read, opened non-blocking. The
+  start then pins the checked checkout before `pod up`, so the CLI cannot resolve the
+  name to another worktree. Both records sit in `dev-fleet.pod-trust.json` in the
+  crew home's `host-exec-grants` directory, which only the gateway writes.
+
+  The gateway records a venv when its own Provision run (`pod_provision_start`) exits
+  0. After the backend's Provision, the backend notes the identity it sees at the
+  finish on the run (`venv_identity`), and the owner's page passes it to the
+  owner-only `POST /api/apps/dev-fleet/pod-venv-record`, which records the venv only
+  while it still has that identity; then the page dismisses the run. The backend
+  keeps a successful run id in the fleet payload until that dismissal, so a page
+  closed mid-run records it on the next visit. Before either Provision starts,
+  `prepare_provision` pins the checkout and, unless the venv matches its record,
+  deletes `.venv/pyvenv.cfg` and the identity's names in the venv's bin directory,
+  so a run that finds the venv current rebuilds them rather than recording files
+  placed after the last Provision. It deletes by name in directories opened with
+  `O_NOFOLLOW` from the checkout, so a linked `.venv` or bin directory is refused
+  and nothing outside the venv is touched.
+
+  Upgrade and first enable: every gateway start with no Dev Fleet grant writes an
+  empty record (`mark_fresh_baseline`, from `register_routes`), so a later first
+  enable adopts nothing already on disk. A host that had Dev Fleet on before the
+  upgrade has the grant and no record; its first gateway call (`adopt_existing`, from
+  `_run_op` and the live-target read) records the current checkout and every present
+  venv once, so its pods keep starting with no new step, trusting what it already ran.
+
+  What the venv half covers: the files a pod boot execs first, so a stale or foreign
+  venv is refused. It does not cover the worktree source the editable install
+  imports, which is agent-writable by design; that is the same residual as part 2 of
+  #31287. Residual too: the check is at start, while a pod's later `Restart=` re-exec
+  reads its pin and binary again from the agent-writable pods directory and worktree.
+  `kirocrew pod up` typed in a terminal is the owner's own command and is not gated;
+  a sandboxed shell reaching it over the user bus is the residual under "Scoped
+  user-bus locator forward". The record route and its `route_access` row belong to
+  Dev Fleet and leave core with it (#26967).
 - **No operator opt-in and no per-call approval, deliberately.** A pod runs the code
   in a git worktree an agent can write, started by the per-user service manager
   (systemd `--user` on Linux, launchd on macOS or Task Scheduler on Windows), so it

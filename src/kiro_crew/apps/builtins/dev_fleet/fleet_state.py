@@ -794,10 +794,11 @@ async def _provision_reattach_ids() -> dict[str, str]:
     forgets the id server-side, so a reload after dismissing does NOT re-show
     the failure), a newer provision for the same checkout overwrites it, the
     run is evicted from the bounded registry, or the gateway restarts.
-    Successful runs are omitted: the refreshed fleet row already
-    reports the built state, so there is nothing to reattach to. Run ids
-    evicted from the bounded run registry are omitted too — the UI could not
-    fetch their output anyway.
+    A successful run is exposed too, until the UI dismisses it: the page tells
+    the gateway to record the venv it built (``POST pod-venv-record``) and then
+    dismisses it, so a page closed while the run finished still records it on
+    the next visit. Run ids evicted from the bounded run registry are omitted —
+    the UI could not fetch their output anyway.
     """
     inflight = dict(_PROVISION_INFLIGHT)
     out: dict[str, str] = {}
@@ -806,7 +807,7 @@ async def _provision_reattach_ids() -> dict[str, str]:
             run = runtime._RUNS.get(rid)
             if not run:
                 continue
-            if run.get("status") == "running" or run.get("exit_code") not in (None, 0):
+            if run.get("status") == "running" or run.get("exit_code") is not None:
                 out[name] = rid
     return out
 

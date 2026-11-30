@@ -63,6 +63,11 @@ ROUTES: Final[dict[tuple[str, str], RouteAccess]] = {
     # internal secret for an attested session (handlers/aws_access.py). It confirms an
     # AWS identity only against an approval the permission gate recorded.
     ("POST", "/api/aws-access"): RouteAccess("aws.access.confirm", UNSTABLE),
+    # Owner dashboard only, every app token refused (dev_fleet/gateway_routes.py):
+    # records a provisioned venv a later pod start accepts.
+    ("POST", "/api/apps/dev-fleet/pod-venv-record"): RouteAccess(
+        "dev_fleet.pod_venv.record", UNSTABLE
+    ),
     # App token, owner dashboard or internal caller may read (apps/browser_sites_routes.py).
     ("GET", "/api/apps/{name}/browser-sites"): RouteAccess("apps.browser_sites.read", UNSTABLE),
     # Owner dashboard only: 403 for an app token and an internal caller.

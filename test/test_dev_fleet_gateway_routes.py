@@ -48,7 +48,7 @@ class TestRegistration:
         expected = {(r.method, r.resource.canonical) for r in direct.router.routes()}
         assert expected <= mounted, sorted(expected - mounted)
 
-    def test_register_routes_mounts_exactly_the_eight(self) -> None:
+    def test_register_routes_mounts_exactly_the_nine(self) -> None:
         app = web.Application()
         gateway_routes.register_routes(app)
         mounted = sorted(
@@ -61,6 +61,7 @@ class TestRegistration:
             ("POST", "/api/apps/dev-fleet/live-target/removal-lease"),
             ("POST", "/api/apps/dev-fleet/make-live"),
             ("POST", "/api/apps/dev-fleet/pod-token"),
+            ("POST", "/api/apps/dev-fleet/pod-venv-record"),
             ("POST", "/api/apps/dev-fleet/restart-gateway"),
             ("PUT", "/api/apps/dev-fleet/live-target/removal-lease"),
         ]
@@ -451,6 +452,79 @@ class TestThePodTokenRoute:
             resp = await client.post("/api/apps/dev-fleet/pod-token", json={"name": "feat"})
             assert resp.status == 409
             assert (await resp.json())["code"] == "repo_not_configured"
+        finally:
+            await client.close()
+
+
+_ID = "a" * 64
+
+
+class TestThePodVenvRecordRoute:
+    """``POST pod-venv-record`` vouches for a venv, so only the dashboard owner may."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad", [None, "", "A" * 64, "a" * 63, 7])
+    async def test_an_identity_that_is_not_a_digest_is_refused(self, vouched, bad) -> None:
+        client = await _client(_make_app(principal_app=""))
+        try:
+            resp = await client.post(
+                "/api/apps/dev-fleet/pod-venv-record", json={"name": "feat", "identity": bad}
+            )
+            assert resp.status == 400
+            assert (await resp.json())["code"] == "invalid_identity"
+            assert vouched == []
+        finally:
+            await client.close()
+
+    @pytest.fixture
+    def vouched(self, monkeypatch, enabled, recorded):
+        from kiro_crew.apps.builtins.dev_fleet import pod_trust
+
+        calls: list[str] = []
+
+        async def _record_venv(name, identity=None):
+            calls.append((name, identity))
+            return True, ""
+
+        monkeypatch.setattr(pod_trust, "record_venv", _record_venv)
+        return calls
+
+    @pytest.mark.asyncio
+    async def test_the_owner_records_a_provisioned_venv(self, vouched, recorded) -> None:
+        client = await _client(_make_app(principal_app=""))
+        try:
+            resp = await client.post(
+                "/api/apps/dev-fleet/pod-venv-record", json={"name": "feat", "identity": _ID}
+            )
+            assert resp.status == 200
+            assert (await resp.json()) == {"ok": True}
+            assert vouched == [("feat", _ID)]
+            assert recorded["discovered"] is True
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("principal", ["dev-fleet", "md-notebook"])
+    async def test_any_app_token_is_refused(self, vouched, principal) -> None:
+        client = await _client(_make_app(principal_app=principal))
+        try:
+            resp = await client.post(
+                "/api/apps/dev-fleet/pod-venv-record", json={"name": "feat", "identity": _ID}
+            )
+            assert resp.status == 403
+            assert vouched == []
+        finally:
+            await client.close()
+
+    @pytest.mark.asyncio
+    async def test_a_non_owner_human_is_refused(self, vouched) -> None:
+        client = await _client(_make_app(principal_app="", user="guest", owner_id="owner"))
+        try:
+            resp = await client.post(
+                "/api/apps/dev-fleet/pod-venv-record", json={"name": "feat", "identity": _ID}
+            )
+            assert resp.status in (401, 403)
+            assert vouched == []
         finally:
             await client.close()
 

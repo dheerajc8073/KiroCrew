@@ -415,9 +415,11 @@ export default function DevFleetPage() {
           if (run.status === 'running') {
             setProv((p) => ({ ...p, [name]: { rid, status: 'running', lines, startedAt: t0 } }))
             void pollProvisionRun(name, rid, t0, lines)
-          } else if (run.exit_code !== 0) {
-            // Only unsuccessful runs are exposed by the backend, but guard
-            // anyway: a successful run has nothing to reattach.
+          } else if (run.exit_code === 0) {
+            // A success this page did not see finish (it was closed mid-run):
+            // the backend keeps it until the gateway has been told.
+            void recordProvisioned(name, rid)
+          } else {
             setProv((p) => ({ ...p, [name]: { rid, status: 'failed', failed: true, lines, startedAt: t0, exit: run.exit_code ?? null } }))
             setProvLogOpen((o) => ({ ...o, [name]: true }))
           }
@@ -623,6 +625,35 @@ export default function DevFleetPage() {
   // reattach passes the lines it already fetched as `seed` so fast output
   // between that fetch and the first poll can only produce a visible gap
   // marker, never a silently dropped prefix.
+  // Only the gateway may record the venv a pod start accepts, and the backend
+  // that ran this Provision is sandboxed, so the page reports the success. The
+  // backend keeps a successful run id in the fleet payload until it is
+  // dismissed here, so a page closed mid-run records it on the next visit. A
+  // refusal is shown now rather than at the next Up; a network failure keeps
+  // the run for the next visit.
+  async function recordProvisioned(name: string, rid: string) {
+    // The backend notes the venv identity it saw at the finish a moment after the
+    // run ends; the gateway records the venv only while it still matches.
+    let identity: string | undefined
+    for (let i = 0; i < 5 && !identity; i++) {
+      try { identity = (await api.get<{ venv_identity?: string | null }>('/run?id=' + rid))?.venv_identity || undefined } catch { /* retried below */ }
+      if (!identity) await sleep(1000)
+    }
+    if (!identity) return
+    let rec: { ok?: boolean; error?: string } | undefined
+    try { rec = await api.postGateway<{ ok?: boolean; error?: string }>('/pod-venv-record', { name, identity }) }
+    catch (e: unknown) {
+      const status = (e as { status?: number })?.status
+      // 403: a viewer who is not the owner; only the owner's visit records.
+      if (status === 403) return
+      notify((e as Error)?.message || String(e), { type: 'error' })
+      // 409 is the gateway's definite refusal; anything else may pass next visit.
+      if (status !== 409) return
+    }
+    if (rec && !rec.ok) notify(rec.error || i18nT('pages.devFleetPage.failed'), { type: 'error' })
+    try { await api.post('/pod/provision/dismiss', { name, run_id: rid }) } catch { /* next visit retries */ }
+  }
+
   async function pollProvisionRun(name: string, rid: string, startedAt: number, seed: string[] = []) {
     let acc: string[] = seed.slice()
     for (let i = 0; i < 900; i++) {
@@ -637,6 +668,10 @@ export default function DevFleetPage() {
         const ok = run.exit_code === 0
         notify(ok ? i18nT('pages.devFleetPage.provisioned') : i18nT('pages.devFleetPage.provision_failed_exit_code', { code: run.exit_code }), { type: ok ? 'success' : 'error' })
         if (ok) {
+          // Only the gateway may record the venv a pod start will accept, and
+          // the backend that ran this Provision is sandboxed, so the page reports
+          // the success. A refusal surfaces now rather than at the next Up.
+          void recordProvisioned(name, rid)
           // Flash a brief green "Provisioned", then clear. The
           // fleet refetch flips the row to its built state in the meantime.
           setProv((p) => ({ ...p, [name]: { rid, status: 'done', done: true, lines, startedAt, exit: 0 } }))

@@ -932,6 +932,54 @@ describe('DevFleetPage', () => {
     await waitFor(() => expect(screen.getByText('Provision')).toBeInTheDocument(), { timeout: 6000 })
   }, 15000)
 
+  // Only the gateway may record the venv a pod start accepts, so after the
+  // sandboxed backend's Provision succeeds the page reports it there.
+  it('a successful provision asks the gateway to record the venv, and a failed one does not', async () => {
+    const recorded: unknown[] = []
+    let exitCode = 0
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url, opts) => {
+      const u = typeof url === 'string' ? url : (url as Request).url
+      if (u.includes('/fleet')) return Promise.resolve(new Response(JSON.stringify(FLEET), { status: 200 }))
+      if (u.includes('/disk')) return Promise.resolve(new Response(JSON.stringify({ total_mb: 51200 }), { status: 200 }))
+      if (u === '/api/apps/dev-fleet/pod-venv-record') {
+        recorded.push(JSON.parse(String((opts as RequestInit).body)))
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+      }
+      if (u.includes('/pod/provision')) return Promise.resolve(new Response(JSON.stringify({ ok: true, run_id: `run-r${exitCode}` }), { status: 200 }))
+      if (u.includes('/run?id=run-r')) return Promise.resolve(new Response(JSON.stringify({ status: 'done', exit_code: exitCode, output: [], venv_identity: exitCode === 0 ? 'a'.repeat(64) : null }), { status: 200 }))
+      return Promise.resolve(new Response('{}', { status: 200 }))
+    })
+    renderPage()
+    await waitFor(() => expect(screen.getByText('unprov')).toBeInTheDocument())
+    fireEvent.click(screen.getByText('Provision'))
+    await waitFor(() => expect(recorded).toEqual([{ name: 'unprov', identity: 'a'.repeat(64) }]), { timeout: 4000 })
+    await waitFor(() => expect(screen.getByText('Provision')).toBeInTheDocument(), { timeout: 6000 })
+    exitCode = 1
+    fireEvent.click(screen.getByText('Provision'))
+    await waitFor(() => expect(screen.getByTestId('provision-error-unprov')).toBeInTheDocument(), { timeout: 4000 })
+    expect(recorded).toEqual([{ name: 'unprov', identity: 'a'.repeat(64) }])
+  }, 20000)
+
+  // A page closed while the run finished: the backend keeps the successful run
+  // id in the fleet payload, so the next visit records it and then dismisses it.
+  it('a successful run found on load is recorded with the gateway, then dismissed', async () => {
+    const calls: string[] = []
+    const fleet = { ...FLEET, worktrees: FLEET.worktrees.map((w) => (w.name === 'unprov' ? { ...w, provision_run_id: 'run-done' } : w)) }
+    vi.spyOn(globalThis, 'fetch').mockImplementation((url) => {
+      const u = typeof url === 'string' ? url : (url as Request).url
+      if (u.includes('/fleet')) return Promise.resolve(new Response(JSON.stringify(fleet), { status: 200 }))
+      if (u.includes('/disk')) return Promise.resolve(new Response(JSON.stringify({ total_mb: 51200 }), { status: 200 }))
+      if (u.includes('/run?id=run-done')) return Promise.resolve(new Response(JSON.stringify({ status: 'done', exit_code: 0, output: [], venv_identity: 'a'.repeat(64) }), { status: 200 }))
+      if (u === '/api/apps/dev-fleet/pod-venv-record' || u.includes('/pod/provision/dismiss')) {
+        calls.push(u)
+        return Promise.resolve(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+      }
+      return Promise.resolve(new Response('{}', { status: 200 }))
+    })
+    renderPage()
+    await waitFor(() => expect(calls).toEqual(['/api/apps/dev-fleet/pod-venv-record', '/apps/dev-fleet/api/pod/provision/dismiss']), { timeout: 4000 })
+  }, 15000)
+
   // The single-flight guard returns {ok:false, run_id:<in-flight>} when a
   // provision is already running. That must RESUME polling that run, not
   // render a false red "Provision failed" state.
@@ -1589,7 +1637,8 @@ describe('provision singleflight guard (issue #5294)', () => {
         return Promise.resolve(new Response(JSON.stringify(FLEET_UNPROV), { status: 200 }))
       }
       if (u.includes('/disk')) return Promise.resolve(new Response(JSON.stringify({ total_mb: 51200 }), { status: 200 }))
-      if (u.includes('/pod/provision')) {
+      // A success is dismissed once the gateway recorded it; count only the starts.
+      if (u.includes('/pod/provision') && !u.includes('/dismiss')) {
         posts++
         return Promise.resolve(new Response(JSON.stringify({ ok: true, run_id: 'run-ok-' + posts }), { status: 200 }))
       }

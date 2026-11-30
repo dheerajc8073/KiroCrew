@@ -1,11 +1,12 @@
 """Dev Fleet's wheel copy declares the host paths its page already calls.
 
-The page POSTs four routes the gateway itself serves under the app's namespace
-(Make live, Restart gateway, Open with a pod token, Create a release worktree)
+The page POSTs five routes the gateway itself serves under the app's namespace
+(Make live, Restart gateway, Open with a pod token, record a provisioned venv,
+Create a release worktree)
 and reads the app list (``GET /api/apps``) for its backend-down banner. The
 compiled built-in page called them as dashboard code; an adopted bundle calls
 through the scoped client, which refuses an undeclared path. So the wheel copy
-declares the four routes as bare entries (none has a child) and the list as
+declares the five routes as bare entries (none has a child) and the list as
 ``=/api/apps``, the exact entry: a bare ``/api/apps`` would also cover install,
 uninstall, enable and every other app's routes. The app repository declares the
 same list, so its adoption is no widening (E9).
@@ -35,6 +36,7 @@ GATEWAY_ROUTES = [
     "/api/apps/dev-fleet/make-live",
     "/api/apps/dev-fleet/restart-gateway",
     "/api/apps/dev-fleet/pod-token",
+    "/api/apps/dev-fleet/pod-venv-record",
     "/api/apps/dev-fleet/create-release-worktree",
 ]
 HOST = GATEWAY_ROUTES + ["=/api/apps"]

@@ -33,6 +33,7 @@
       "/api/apps/dev-fleet/make-live",
       "/api/apps/dev-fleet/restart-gateway",
       "/api/apps/dev-fleet/pod-token",
+      "/api/apps/dev-fleet/pod-venv-record",
       "/api/apps/dev-fleet/create-release-worktree",
       "=/api/apps"
     ],
