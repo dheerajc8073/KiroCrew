@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any, TypedDict
 
 from kiro_crew import platform_compat, sandbox
+from kiro_crew.apps.backend_sdk import _platform
 from kiro_crew.apps.registry_pipeline import subprocess_env
 
 #: Raised when the gateway could not, or will not, sandbox the child. No child was
@@ -343,6 +344,7 @@ def sandboxed_argv(
     *extra_hidden_dirs* is when the spawn would not carry them. Pass a bool.
     """
     checked = _checked_mode(mode)
+    _platform.ensure_context()
     hidden = _hidden_dirs_for(extra_hidden_dirs, checked, hide_data_home_secrets)
     return sandbox.sandboxed_spawn_argv(
         argv, checked, env=env, strip_python_env=strip_python_env, **_hidden_option(hidden)
@@ -367,6 +369,7 @@ async def sandboxed_argv_async(
     :func:`sandboxed_argv` does it, off the loop.
     """
     checked = _checked_mode(mode)
+    await _platform.ensure_context_off_loop()
     hidden = await _hidden_dirs_off_loop(extra_hidden_dirs, checked, hide_data_home_secrets)
     return await sandbox.sandboxed_spawn_argv_async(
         argv, checked, env=env, strip_python_env=strip_python_env, **_hidden_option(hidden)
@@ -449,6 +452,7 @@ def run_sandboxed(
     """
     forwarded = _checked_run_kwargs(run_kwargs)
     checked = _checked_mode(mode)
+    _platform.ensure_context()
     hidden = _hidden_dirs_for(extra_hidden_dirs, checked, hide_data_home_secrets)
     wrapped, scrubbed, cleanup = sandbox.sandboxed_spawn_argv(
         argv, checked, env=env, strip_python_env=strip_python_env, **_hidden_option(hidden)
@@ -549,6 +553,7 @@ async def run_sandboxed_async(
     """
     cap = _checked_output_cap(max_output_bytes)
     checked = _checked_mode(mode)
+    await _platform.ensure_context_off_loop()
     hidden = await _hidden_dirs_off_loop(extra_hidden_dirs, checked, hide_data_home_secrets)
     wrapped, scrubbed, cleanup = await sandbox.sandboxed_spawn_argv_async(
         argv, checked, env=env, strip_python_env=strip_python_env, **_hidden_option(hidden)
