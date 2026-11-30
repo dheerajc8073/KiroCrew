@@ -94,6 +94,7 @@ _CONTEXT_SEAMS = {
     "verified_download": 20,
     "skills_dir": 22,
     "is_restricted_session": 22,
+    "refresh_agents": 22,
 }
 
 #: A receiver whose last name says it is the app's context (``ctx``, ``self._ctx``,
