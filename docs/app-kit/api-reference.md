@@ -2543,7 +2543,10 @@ Present when the manifest declares `permissions.chatSlots` and `None` otherwise.
 host without this seam has no `chat_slots` attribute at all, so read it with
 `getattr(ctx, "chat_slots", None)`. It is a level-7 seam, and level 7 is shared by
 several seams that land separately, so a host reporting level 7 can still lack it:
-test for the attribute, never for the level alone. It opens and drives dashboard chat slots your app
+test for the attribute, never for the level alone. The level-23 methods (`slots`,
+`status`, `set_model`, `revoke_trust`, `set_close_hooks`, `clear_close_hooks`,
+`nudge_stop_reasons`) are absent on
+an older host, so test for each with `getattr(ctx.chat_slots, "<name>", None)`. It opens and drives dashboard chat slots your app
 owns: a visible conversation, listed under your app in the sidebar and shown by
 [`ChatEmbed`](#embedded-chat), whose turns run through the host's own chat runner.
 Every call takes the dashboard state the Gateway hands each route as
@@ -2977,7 +2980,10 @@ suspend-aware clock, git pack reaper, checkout filter refusal, sandbox tier read
 list, pre-publish credential verdict, JSON sanitizer and context errors, with
 [`ctx.is_restricted_session`](#restricted-session-ctxis_restricted_session),
 [`ctx.refresh_agents`](#agent-refresh-ctxrefresh_agents) and
-[`ctx.skills_dir`](#skills-folder-ctxskills_dir); each level includes
+[`ctx.skills_dir`](#skills-folder-ctxskills_dir), and level 23 extends the
+[chat slots](#chat-slots-ctxchat_slots) with `open(..., agent=, workspace=)`, `slots`,
+`status`, a former built-in's legacy slot keys, `set_model`, `revoke_trust`,
+`set_close_hooks` and `nudge_stop_reasons`; each level includes
 every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17, 18, 21 and 22 by the backend SDK names of their batches, so an app that needs one

@@ -101,6 +101,16 @@ operator's GitLab list and the ambient GitLab token rule;
 and the hidden-character pass; and ``JobError``, ``UnknownJobKind`` and ``SpawnError``,
 the classes ``ctx.job`` and ``ctx.spawn`` raise. It also adds ``ctx.skills_dir``,
 ``ctx.is_restricted_session`` and ``ctx.refresh_agents``.
+
+Level 23 extends ``ctx.chat_slots`` for an app's own worker slots: ``open`` takes
+``agent`` and ``workspace``, the agent resolved by the new-chat route's own resolution
+and refused when it would run the session as a Bot's own; ``slots`` lists the app's
+live slots and ``status`` answers one with no transcript; a former built-in's pin row
+may carry ``legacySlotKeyPrefixes``, under which it keeps reaching the slots it already
+holds and creates none; ``set_model`` switches the model between turns through the
+deferred session reset; ``revoke_trust`` only removes the slot's trust;
+``set_close_hooks`` and ``clear_close_hooks`` register the slot-close pair under the
+app's own name; and ``nudge_stop_reasons`` names the gateway's AutoNudge stop reasons.
 """
 
-APP_SDK_LEVEL = 22
+APP_SDK_LEVEL = 23

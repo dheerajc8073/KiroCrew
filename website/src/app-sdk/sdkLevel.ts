@@ -64,5 +64,10 @@
  * verdict, the GitLab host list, the pre-publish credential verdict, the JSON sanitizer
  * and the job and spawn errors) and `ctx.skills_dir`, `ctx.is_restricted_session` and
  * `ctx.refresh_agents`; the dashboard gains nothing at that level.
+ *
+ * Level 23 extends the backend's chat slot SDK for an app's own worker slots (an
+ * agent and workspace on `open`, the own-slot list and status, a former built-in's
+ * legacy slot keys, the model switch between turns, the trust revoke, the close hooks
+ * and the AutoNudge stop reasons); the dashboard gains nothing at that level.
  */
-export const APP_SDK_LEVEL = 22
+export const APP_SDK_LEVEL = 23
