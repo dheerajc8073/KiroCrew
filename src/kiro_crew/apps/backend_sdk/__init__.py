@@ -49,8 +49,10 @@ if TYPE_CHECKING:
     from kiro_crew.apps.backend_sdk.audit import audit_log  # noqa: F401
     from kiro_crew.apps.backend_sdk.content import (  # noqa: F401
         CREDENTIAL_PLACEHOLDER,
+        contains_credential_finding,
         contains_exfiltration_url,
         iter_credential_matches,
+        sanitize_json_values,
     )
     from kiro_crew.apps.backend_sdk.download import (  # noqa: F401
         VerifiedDownloadError,
@@ -73,6 +75,10 @@ if TYPE_CHECKING:
         git_hook_disable_args_async,
     )
     from kiro_crew.apps.backend_sdk.git_packs import reap_stale_tmp_packs  # noqa: F401
+    from kiro_crew.apps.backend_sdk.host_policy import (  # noqa: F401
+        gitlab_hosts,
+        publish_denied_reason,
+    )
     from kiro_crew.apps.backend_sdk.media import RASTER_SNIFF_BYTES, sniff_raster_mime  # noqa: F401
     from kiro_crew.apps.backend_sdk.paths import (  # noqa: F401
         DENIED_ROOT_PARTS,
@@ -107,6 +113,8 @@ if TYPE_CHECKING:
     from kiro_crew.apps.backend_sdk.spawn import (  # noqa: F401
         OutputLimitExceeded,
         SandboxUnavailableError,
+        configured_sandbox_mode,
+        effective_sandbox_mode,
         minimal_env,
         run_sandboxed,
         run_sandboxed_async,
@@ -139,8 +147,10 @@ BACKEND_SDK_LEVEL = 7
 _LAZY_EXPORTS: dict[str, str] = {
     "audit_log": "audit",
     "CREDENTIAL_PLACEHOLDER": "content",
+    "contains_credential_finding": "content",
     "contains_exfiltration_url": "content",
     "iter_credential_matches": "content",
+    "sanitize_json_values": "content",
     "VerifiedDownloadError": "download",
     "verified_download": "download",
     "FileTooLargeError": "files",
@@ -156,6 +166,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "git_hook_disable_args": "git_hooks",
     "git_hook_disable_args_async": "git_hooks",
     "reap_stale_tmp_packs": "git_packs",
+    "gitlab_hosts": "host_policy",
+    "publish_denied_reason": "host_policy",
     "RASTER_SNIFF_BYTES": "media",
     "sniff_raster_mime": "media",
     "DENIED_ROOT_PARTS": "paths",
@@ -185,6 +197,8 @@ _LAZY_EXPORTS: dict[str, str] = {
     "scrub_outbound": "redaction",
     "OutputLimitExceeded": "spawn",
     "SandboxUnavailableError": "spawn",
+    "configured_sandbox_mode": "spawn",
+    "effective_sandbox_mode": "spawn",
     "minimal_env": "spawn",
     "run_sandboxed": "spawn",
     "run_sandboxed_async": "spawn",
@@ -249,6 +263,12 @@ _EXPORT_LEVELS: dict[str, int] = {
     "find_node_tool": 22,
     "isolated_python_argv": 22,
     "node_bin_dirs": 22,
+    "contains_credential_finding": 22,
+    "sanitize_json_values": 22,
+    "gitlab_hosts": 22,
+    "publish_denied_reason": 22,
+    "configured_sandbox_mode": 22,
+    "effective_sandbox_mode": 22,
 }
 
 #: Keyword -> the App Kit seam level that publishes it, for a keyword added to a name
