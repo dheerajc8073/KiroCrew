@@ -12,6 +12,8 @@ taken for the person, so on the routes below it is held to what an agent may do:
 * The per-slot routes in :data:`OWN_SLOT_ROUTES` (project, workspace, agent, fork,
   close) admit it only on its OWN slot: the attested key must equal
   ``effective_session_key(slot)``.
+* The routes in :data:`PERSON_ONLY_ROUTES` (regenerate, edit-resend, side turn,
+  thread reply) refuse it on every slot.
 
 A caller on the host (the gateway's own calls, the CLI in the person's terminal), an
 attested ``cron:`` script (its own ``cron_creator`` fences apply), an app caller and
@@ -40,6 +42,18 @@ OWN_SLOT_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/api/chat/slots/{slot}/agent"),
         ("POST", "/api/chat/slots/{slot}/fork"),
         ("DELETE", "/api/chat/slots/{slot}"),
+    }
+)
+
+#: Routes that put words into a chat as the person, with no agent-origin form: a
+#: regenerated or edited user row, a side question, a thread reply. A sandboxed
+#: internal caller is refused on them whatever slot it names.
+PERSON_ONLY_ROUTES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("POST", "/api/chat/slots/{slot}/regenerate"),
+        ("POST", "/api/chat/slots/{slot}/edit-resend"),
+        ("POST", "/api/chat/slots/{slot}/side/turn"),
+        ("POST", "/api/chat/threads/{mid}/reply"),
     }
 )
 
@@ -109,8 +123,11 @@ async def own_slot_route_refusal(
     request: web.Request, method: str, canonical: str, slot_param: str | None
 ) -> web.Response | None:
     """Refuse a sandboxed internal caller on an :data:`OWN_SLOT_ROUTES` route for a
-    slot that is not its own; ``None`` for every other request."""
-    if slot_param is None or (method, canonical) not in OWN_SLOT_ROUTES:
+    slot that is not its own, and on every :data:`PERSON_ONLY_ROUTES` route;
+    ``None`` for every other request."""
+    route = (method, canonical)
+    person_only = route in PERSON_ONLY_ROUTES
+    if not person_only and (slot_param is None or route not in OWN_SLOT_ROUTES):
         return None
     if not await is_sandboxed_internal_caller(request):
         return None
@@ -118,6 +135,9 @@ async def own_slot_route_refusal(
     if not session:
         _audit(request, "", "names no attested session; not a host process")
         return session_required()
+    if person_only or slot_param is None:
+        _audit(request, session, "a person-only route")
+        return not_own_session()
     name = request.match_info.get(slot_param, "")
     slot = getattr(request.app.get("state"), "_slots", {}).get(name) if name else None
     if slot is not None and effective_session_key(slot) == session:
