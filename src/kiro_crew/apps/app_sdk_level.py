@@ -81,7 +81,9 @@ own check refuses. A spawned backend's platform context is resolved inside the b
 SDK, so its spawn, git hook, scrub and audit names run under the edition's policy
 (composed as boot composes it, with only its policy slots installed and none of boot's
 registrations, so no edition credential provider) instead of failing on a
-non-standalone edition; no name is added for it.
+non-standalone edition; no name is added for it. Level 21 also adds
+``ui.pages[].opensPathParam``: the query parameter an installed or adopted app's page
+reads a file path from, which the file viewer's "Open in <app>" hands it.
 """
 
 APP_SDK_LEVEL = 21
