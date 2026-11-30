@@ -1,13 +1,15 @@
 """The public backend SDK: the host controls an app's own Python may call.
 
 An app backend that needs a host control with no ``ctx`` seam (a sensitive-path
-check, the file path gate, a no-follow read, outbound redaction, a credential or
-exfiltration-URL check on text it holds, an audit row, a sandboxed child and the
-environment, hidden paths and git hook overrides it runs with, a process or file-lock
-helper, an owner-only create, a lock-file open, the trusted location of a host tool,
-the argv for a Python child, the public-address check for a URL it fetches, a verified
-download of a pinned file, a media-type sniff, a descriptor-pinned path walk and copy,
-the sandbox tier, a publish verdict, the exceptions its context raises) otherwise looks
+check, the file path gate, a no-follow read, outbound and local-path redaction, a
+credential or exfiltration-URL check on text it holds, an audit row, a sandboxed child
+and the environment, hidden paths and git hook overrides it runs with, a process or
+file-lock helper, a Windows sharing-violation retry, an owner-only lockdown or create, a
+lock-file open, the trusted location of a host tool, the argv for a Python child, the
+public-address check for a URL it fetches, a verified download of a pinned file, a
+media-type sniff, a descriptor-pinned path walk, copy, open and no-replace rename, a
+fenced-code scan, the sandbox tier, a publish verdict, the exceptions its context
+raises) otherwise looks
 up a private ``kiro_crew`` name by string. Those
 names move between releases, so each lookup is a gap that keeps a wheel copy alive.
 This package is the stable spelling of the most-used of them.
@@ -25,10 +27,11 @@ reach: a spawn is wrapped in the same OS sandbox and can only keep or tighten it
 tier, a read or a pinned copy refuses exactly what the private one refuses, the URL
 check only refuses (it opens no connection), the content checks only answer about
 text the caller already holds, a tool lookup only stops a ``PATH``-planted binary,
-a verified download writes only into the app's own data directory, an owner-only or
-lock-file helper only decides how a file the app could create anyway is born, a tier
-or policy read only answers, and an audit row is attributed to the app the gateway
-named.
+a verified download writes only into the app's own data directory, a retry or a
+no-replace rename only repeats or refuses a call the app could make itself, an
+owner-only or lock-file helper only decides how a file the app could create anyway is
+born, a tier or policy read only answers, and an audit row is attributed to the app the
+gateway named.
 
 **Level-gated.** ``SDK_LEVEL`` is the App Kit seam level of this build
 (``ctx.sdk_level`` for an in-process app); the package exists from level 7. A name
@@ -75,7 +78,11 @@ if TYPE_CHECKING:
         owner_only_opener_for,
         prepare_owner_only_sqlite,
         read_bytes_nofollow,
+        read_bytes_with_retry,
         read_json_or,
+        rename_with_retry,
+        replace_with_retry,
+        restrict_to_owner,
     )
     from kiro_crew.apps.backend_sdk.git_checkout import checkout_filter_reason  # noqa: F401
     from kiro_crew.apps.backend_sdk.git_hooks import (  # noqa: F401
@@ -84,14 +91,19 @@ if TYPE_CHECKING:
         git_hook_disable_args_async,
     )
     from kiro_crew.apps.backend_sdk.git_packs import reap_stale_tmp_packs  # noqa: F401
+    from kiro_crew.apps.backend_sdk.git_scope import (  # noqa: F401
+        worktree_probe_failure_is_empty_scope,
+    )
     from kiro_crew.apps.backend_sdk.host_policy import (  # noqa: F401
         gitlab_ambient_token_allowed,
         gitlab_hosts,
         publish_denied_reason,
     )
+    from kiro_crew.apps.backend_sdk.markdown import iter_fence_spans  # noqa: F401
     from kiro_crew.apps.backend_sdk.media import RASTER_SNIFF_BYTES, sniff_raster_mime  # noqa: F401
     from kiro_crew.apps.backend_sdk.paths import (  # noqa: F401
         DENIED_ROOT_PARTS,
+        WINDOWS_DEVICE_STEMS,
         contains_sensitive_path,
         is_sensitive_path,
     )
@@ -102,6 +114,11 @@ if TYPE_CHECKING:
         is_reparse_point,
         pin_parent,
         supports_pinned_walk,
+    )
+    from kiro_crew.apps.backend_sdk.pinned_leaf import (  # noqa: F401
+        RENAME_NOREPLACE_AVAILABLE,
+        open_file_no_reparse,
+        rename_noreplace,
     )
     from kiro_crew.apps.backend_sdk.process import (  # noqa: F401
         IS_LINUX,
@@ -119,7 +136,11 @@ if TYPE_CHECKING:
         rmtree_force,
         stat_owned_by_current_user,
     )
-    from kiro_crew.apps.backend_sdk.redaction import ScrubResult, scrub_outbound  # noqa: F401
+    from kiro_crew.apps.backend_sdk.redaction import (  # noqa: F401
+        ScrubResult,
+        redact_local_paths,
+        scrub_outbound,
+    )
     from kiro_crew.apps.backend_sdk.spawn import (  # noqa: F401
         OutputLimitExceeded,
         SandboxUnavailableError,
@@ -174,18 +195,25 @@ _LAZY_EXPORTS: dict[str, str] = {
     "owner_only_opener_for": "files",
     "prepare_owner_only_sqlite": "files",
     "read_bytes_nofollow": "files",
+    "read_bytes_with_retry": "files",
     "read_json_or": "files",
+    "rename_with_retry": "files",
+    "replace_with_retry": "files",
+    "restrict_to_owner": "files",
     "checkout_filter_reason": "git_checkout",
     "GitHookScanError": "git_hooks",
     "git_hook_disable_args": "git_hooks",
     "git_hook_disable_args_async": "git_hooks",
     "reap_stale_tmp_packs": "git_packs",
+    "worktree_probe_failure_is_empty_scope": "git_scope",
     "gitlab_ambient_token_allowed": "host_policy",
     "gitlab_hosts": "host_policy",
     "publish_denied_reason": "host_policy",
+    "iter_fence_spans": "markdown",
     "RASTER_SNIFF_BYTES": "media",
     "sniff_raster_mime": "media",
     "DENIED_ROOT_PARTS": "paths",
+    "WINDOWS_DEVICE_STEMS": "paths",
     "contains_sensitive_path": "paths",
     "is_sensitive_path": "paths",
     "PinnedPathRefusal": "pinned",
@@ -194,6 +222,9 @@ _LAZY_EXPORTS: dict[str, str] = {
     "is_reparse_point": "pinned",
     "pin_parent": "pinned",
     "supports_pinned_walk": "pinned",
+    "RENAME_NOREPLACE_AVAILABLE": "pinned_leaf",
+    "open_file_no_reparse": "pinned_leaf",
+    "rename_noreplace": "pinned_leaf",
     "IS_LINUX": "process",
     "IS_MACOS": "process",
     "IS_POSIX": "process",
@@ -209,6 +240,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "rmtree_force": "process",
     "stat_owned_by_current_user": "process",
     "ScrubResult": "redaction",
+    "redact_local_paths": "redaction",
     "scrub_outbound": "redaction",
     "OutputLimitExceeded": "spawn",
     "SandboxUnavailableError": "spawn",
@@ -266,6 +298,17 @@ _EXPORT_LEVELS: dict[str, int] = {
     "uv_executable": 18,
     "VerifiedDownloadError": 20,
     "verified_download": 20,
+    "read_bytes_with_retry": 21,
+    "rename_with_retry": 21,
+    "replace_with_retry": 21,
+    "restrict_to_owner": 21,
+    "worktree_probe_failure_is_empty_scope": 21,
+    "iter_fence_spans": 21,
+    "WINDOWS_DEVICE_STEMS": 21,
+    "RENAME_NOREPLACE_AVAILABLE": 21,
+    "open_file_no_reparse": 21,
+    "rename_noreplace": 21,
+    "redact_local_paths": 21,
     "mkdirs_owner_only": 22,
     "owner_only_opener_for": 22,
     "prepare_owner_only_sqlite": 22,
@@ -293,12 +336,13 @@ _EXPORT_LEVELS: dict[str, int] = {
 
 #: Keyword -> the App Kit seam level that publishes it, for a keyword added to a name
 #: after the name itself: ``max_output_bytes`` on ``run_sandboxed_async``, and
-#: ``extra_hidden_dirs`` on the four spawn names. A keyword is not an attribute of the
-#: package, so it is not in ``__all__``; the adoption pin tool counts a tree's use of
-#: one as it counts an ``_EXPORT_LEVELS`` name.
+#: ``extra_hidden_dirs`` and ``hide_data_home_secrets`` on the four spawn names. A
+#: keyword is not an attribute of the package, so it is not in ``__all__``; the adoption
+#: pin tool counts a tree's use of one as it counts an ``_EXPORT_LEVELS`` name.
 _KEYWORD_LEVELS: dict[str, int] = {
     "max_output_bytes": 17,
     "extra_hidden_dirs": 18,
+    "hide_data_home_secrets": 21,
 }
 
 __all__ = sorted({"SDK_LEVEL", "BACKEND_SDK_LEVEL", *_LAZY_EXPORTS})
