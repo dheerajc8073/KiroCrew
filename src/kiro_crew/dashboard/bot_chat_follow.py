@@ -72,6 +72,7 @@ def follow_mark() -> int:
 async def _clear_open(state: DashboardState, slot: _ChatSlot, fields: set[str], agent: Any) -> None:
     # circular import: session_control imports this package's modules at module level.
     from kiro_crew.dashboard.session_control import arm_model_switch_reset
+    from kiro_crew.dashboard.transcript_binding import fallback_serves_binding
 
     session_key = effective_session_key(slot)
     # The switch handlers' lock order, so a pick in flight finishes first.
@@ -82,22 +83,22 @@ async def _clear_open(state: DashboardState, slot: _ChatSlot, fields: set[str], 
         # that half (apply_pending_model_pick), so the generation bumps below drop
         # only the saved field's half and keep the other.
         pending = slot._pending_model_pick
+        # A fallback on any tab sharing the chat's model: the bump below is theirs too.
+        on_fallback = fallback_serves_binding(state, slot)
         if "model" in fields and (
             slot.model
             or slot.jev_route
             or (pending is not None and pending.model is not None)
             or slot._deferred_model_switch_key
             # A chat with no model of its own can still be on a fallback.
-            or slot._active_fallback_model
-            or slot._refusal_fallback_primary
+            or on_fallback
         ):
             # A fallback serving the session means the wire model differs from the
             # pin, so an equal pin still needs the reset, as the picker treats it.
             restart = (
                 slot.model != normalize_agent_model(agent.model)
                 or bool(slot._deferred_model_switch_key)
-                or bool(slot._active_fallback_model)
-                or bool(slot._refusal_fallback_primary)
+                or on_fallback
             )
             slot.model = ""
             slot.jev_route = False

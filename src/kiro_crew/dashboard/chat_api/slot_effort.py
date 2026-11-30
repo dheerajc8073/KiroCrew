@@ -697,8 +697,11 @@ async def api_chat_slot_reasoning_effort(request: web.Request) -> web.Response:
                 busy_provider = state.sessions.get_provider(session_key)
                 if isinstance(busy_provider, LLMProvider):
                     if busy_provider.has_active_turn():
-                        slot.reasoning_effort = prior_effort
-                        set_effort_overlay_clear_mark(slot, prior_mark)
+                        # Only this request's own write: a tab sharing the level may
+                        # have written a newer one during the reset await.
+                        if slot.reasoning_effort == effort:
+                            slot.reasoning_effort = prior_effort
+                            set_effort_overlay_clear_mark(slot, prior_mark)
                         return web.json_response(
                             {"error": "a turn is in flight", "code": "turn_in_flight"},
                             status=409,
@@ -730,8 +733,9 @@ async def api_chat_slot_reasoning_effort(request: web.Request) -> web.Response:
                         and not teardown_incomplete
                         and state.sessions.get_provider(session_key) is not None
                     ):
-                        slot.reasoning_effort = prior_effort
-                        set_effort_overlay_clear_mark(slot, prior_mark)
+                        if slot.reasoning_effort == effort:
+                            slot.reasoning_effort = prior_effort
+                            set_effort_overlay_clear_mark(slot, prior_mark)
                         return web.json_response(
                             {"error": "a turn is in flight", "code": "turn_in_flight"},
                             status=409,
@@ -743,8 +747,9 @@ async def api_chat_slot_reasoning_effort(request: web.Request) -> web.Response:
                 # the switch does not run. The teardown itself was harmless
                 # (that session was idle and already unbound); roll back and
                 # let the retry resolve the current binding.
-                slot.reasoning_effort = prior_effort
-                set_effort_overlay_clear_mark(slot, prior_mark)
+                if slot.reasoning_effort == effort:
+                    slot.reasoning_effort = prior_effort
+                    set_effort_overlay_clear_mark(slot, prior_mark)
                 return web.json_response(
                     {
                         "error": "slot session was rebound during the switch",
