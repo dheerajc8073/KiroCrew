@@ -316,10 +316,10 @@ _SHIPPED_PINS = [
     {
         "name": "dev-fleet",
         "repository": "https://github.com/KiroCrewCaptain/kirocrew-app-dev-fleet",
-        "commit": "9eb46b5fa9ce4409a9de87027b02620588cecef3",
+        "commit": "cd34170b1ef2f39fcfb2ae289e31f43c72284195",
         "version": "1.0.1",
-        "treeSha256": "d23805a2bb02bd372e45f14cfeb0b8cc9cf6857ba82e8eea1a84d25699ff76ce",
-        "archiveSha256": "03a7a476e1d52a3fc58819d9489d77eb42147efb08c99187255c6e217ec5c7d6",
+        "treeSha256": "3f5de66786760b9513f1907cf3259b3843eff159c09ea8c420bc2b0596726ceb",
+        "archiveSha256": "700f188533642e9ceeb2e860ef2630d2cfa6358e463964599613e2baa654b987",
         "minAppSdkLevel": 7,
         "legacyNav": {"route": "/dev-fleet", "icon": "Server"},
     },

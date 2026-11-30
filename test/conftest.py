@@ -449,6 +449,9 @@ from conftest_resets_memory_edit import (  # noqa: E402,F401 -- bound for pytest
 from conftest_resets_path_resolver import (  # noqa: E402,F401 -- bound for pytest and importers
     _path_resolver_pool_keeps_its_import_size,
 )
+from conftest_resets_pod import (  # noqa: E402,F401 -- bound for pytest and importers
+    _reset_pod_host_lend_cache,
+)
 from conftest_resets_relay_client import (  # noqa: E402,F401 -- bound for pytest and importers
     _reset_unsaved_relay_instance_ids,
 )
