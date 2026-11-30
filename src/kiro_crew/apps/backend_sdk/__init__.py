@@ -4,9 +4,10 @@ An app backend that needs a host control with no ``ctx`` seam (a sensitive-path
 check, the file path gate, a no-follow read, outbound redaction, a credential or
 exfiltration-URL check on text it holds, an audit row, a sandboxed child and the
 environment, hidden paths and git hook overrides it runs with, a process or file-lock
-helper, the trusted location of a host tool, the public-address check for a URL it
-fetches, a verified download of a pinned file, a media-type sniff, a descriptor-pinned
-path walk and copy) otherwise looks
+helper, an owner-only create, a lock-file open, the trusted location of a host tool,
+the argv for a Python child, the public-address check for a URL it fetches, a verified
+download of a pinned file, a media-type sniff, a descriptor-pinned path walk and copy,
+the sandbox tier, a publish verdict, the exceptions its context raises) otherwise looks
 up a private ``kiro_crew`` name by string. Those
 names move between releases, so each lookup is a gap that keeps a wheel copy alive.
 This package is the stable spelling of the most-used of them.
@@ -24,8 +25,10 @@ reach: a spawn is wrapped in the same OS sandbox and can only keep or tighten it
 tier, a read or a pinned copy refuses exactly what the private one refuses, the URL
 check only refuses (it opens no connection), the content checks only answer about
 text the caller already holds, a tool lookup only stops a ``PATH``-planted binary,
-a verified download writes only into the app's own data directory, and an audit row
-is attributed to the app the gateway named.
+a verified download writes only into the app's own data directory, an owner-only or
+lock-file helper only decides how a file the app could create anyway is born, a tier
+or policy read only answers, and an audit row is attributed to the app the gateway
+named.
 
 **Level-gated.** ``SDK_LEVEL`` is the App Kit seam level of this build
 (``ctx.sdk_level`` for an in-process app); the package exists from level 7. A name
