@@ -85,6 +85,7 @@ if TYPE_CHECKING:
     )
     from kiro_crew.apps.backend_sdk.git_packs import reap_stale_tmp_packs  # noqa: F401
     from kiro_crew.apps.backend_sdk.host_policy import (  # noqa: F401
+        gitlab_ambient_token_allowed,
         gitlab_hosts,
         publish_denied_reason,
     )
@@ -179,6 +180,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "git_hook_disable_args": "git_hooks",
     "git_hook_disable_args_async": "git_hooks",
     "reap_stale_tmp_packs": "git_packs",
+    "gitlab_ambient_token_allowed": "host_policy",
     "gitlab_hosts": "host_policy",
     "publish_denied_reason": "host_policy",
     "RASTER_SNIFF_BYTES": "media",
@@ -286,6 +288,7 @@ _EXPORT_LEVELS: dict[str, int] = {
     "SpawnError": 22,
     "UnknownJobKind": 22,
     "checkout_filter_reason": 22,
+    "gitlab_ambient_token_allowed": 22,
 }
 
 #: Keyword -> the App Kit seam level that publishes it, for a keyword added to a name
