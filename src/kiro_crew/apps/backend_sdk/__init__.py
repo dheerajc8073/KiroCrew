@@ -77,6 +77,7 @@ if TYPE_CHECKING:
         read_bytes_nofollow,
         read_json_or,
     )
+    from kiro_crew.apps.backend_sdk.git_checkout import checkout_filter_reason  # noqa: F401
     from kiro_crew.apps.backend_sdk.git_hooks import (  # noqa: F401
         GitHookScanError,
         git_hook_disable_args,
@@ -173,6 +174,7 @@ _LAZY_EXPORTS: dict[str, str] = {
     "prepare_owner_only_sqlite": "files",
     "read_bytes_nofollow": "files",
     "read_json_or": "files",
+    "checkout_filter_reason": "git_checkout",
     "GitHookScanError": "git_hooks",
     "git_hook_disable_args": "git_hooks",
     "git_hook_disable_args_async": "git_hooks",
@@ -283,6 +285,7 @@ _EXPORT_LEVELS: dict[str, int] = {
     "JobError": 22,
     "SpawnError": 22,
     "UnknownJobKind": 22,
+    "checkout_filter_reason": 22,
 }
 
 #: Keyword -> the App Kit seam level that publishes it, for a keyword added to a name

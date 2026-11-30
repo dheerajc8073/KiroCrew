@@ -8402,7 +8402,8 @@ values, the bind-address predicate and `extra_hidden_dirs` on the spawn names (�
 level 20 adds the verified download, `ctx.verified_download` with the backend SDK's
 `verified_download` and `VerifiedDownloadError` (§40); level 22 adds a backend SDK
 batch: the owner-only and lock-file helpers, the Node search, the Python child argv, the
-suspend-aware clock, the git pack reaper, the sandbox tier reads, the host policy answers,
+suspend-aware clock, the git pack reaper, the checkout filter refusal, the sandbox tier
+reads, the host policy answers,
 the pre-publish verdict, the JSON sanitizer and the context errors, with `ctx.skills_dir`,
 `ctx.is_restricted_session` and `ctx.refresh_agents` (§40). Several seams
 share level 7, three share level 8, the open batch that level 10 starts shares level 10, and the backend SDK
@@ -10805,6 +10806,7 @@ that wants one helper does not pay for the security stack.
 | Host tools (level 18) | `trusted_git_bin()`, `trusted_system_bin(name)`, `uv_executable()`, `nvm_version_bin_dirs()`, `agent_template_host_values()` | `platform_compat.trusted_git_bin` and `trusted_system_bin`; `env.resolve_uv`; `env.nvm_version_bin_dirs`; `apps.agent_template_values.host_values` |
 | Host tools (level 22) | `node_bin_dirs()`, `find_node_tool(name, base_path)`, `isolated_python_argv(*args, executable, force_isolation)` | `env.node_bin_dirs`, `env.find_node_tool`, `platform_compat.isolated_python_argv` |
 | Git upkeep (level 22) | `reap_stale_tmp_packs(clone)` | `git_tmp_packs.reap_stale_tmp_packs` with its own `TMP_PACK_MAX_AGE_S` |
+| Git checkout (level 22) | `checkout_filter_reason(repo)` | `dashboard.handlers.worktree._checkout_filter`, whose git runs through `worktree._run_git` (the `sandboxed_spawn_argv` chokepoint at `strict`, with `config_hook_disable_args_sandboxed` and `_git_no_repo_code`); its `SandboxUnavailable` re-raised as `sandbox.SandboxUnavailableError` |
 | Context errors (level 22) | `JobError`, `UnknownJobKind`, `SpawnError` | `apps.job_sdk.JobError` and `UnknownJobKind`, `apps.spawn_sdk.SpawnError`, bound when `backend_sdk.errors` is imported |
 | In-process context (level 22) | `ctx.skills_dir`, `await ctx.is_restricted_session(request)`, `await ctx.refresh_agents()` | `apps.bridges.app_skills_dir(ctx.name)`; the two halves of `dashboard.handlers.memory._memory_write_gate` in its order: `dashboard.handlers.cron._recognize_session(state, key, "<app>.session_check", blocks_persisted_mode=history.is_incognito_transcript)`, then `dashboard.handlers._shared._is_restricted_session(state, request)`; `apps.agent_refresh_sdk.refresh_own_agents`: `bridges.refresh_app_agents(ctx.name)` under `manager.app_lifecycle_lock`, only while `host_exec_grants.host_exec_granted` holds before and after |
 | Verified download (level 20) | `verified_download(url, dest, *, sha256, size)`, `VerifiedDownloadError`; `ctx.verified_download(...)` in-process | `apps.download_sdk.download_into`: `asset_downloader.download_to` with its default redirect policy and an `_OwnFiles` target folder, reached through a `platform_compat.pinned_directory` chain from the filesystem root and held under one `platform_compat.file_lock` per folder |
@@ -10889,6 +10891,17 @@ regular `tmp_pack_*` file older than the gateway's own threshold from the object
 a clone the caller names. The threshold is not a parameter, because a shorter one could
 remove a pack a live fetch is still writing; every file it removes is one the calling
 process could remove itself.
+`checkout_filter_reason` (level 22) is the worktree route's own refusal of a repository
+that declares a checkout filter driver (`filter.<name>.process`, `.smudge` or `.clean`) in
+its `--local` scope or, with `extensions.worktreeConfig` on, its `--worktree` scope, includes
+followed; an unreadable live scope is a refusal. Delegating to the route's function, rather
+than restating the probe through `run_sandboxed_async` or as a parse of `.git/config`, is
+what keeps the verdict the host's own: a parse cannot follow `include.path` and
+`includeIf` as git does, and a restated probe would drift from the route's. Its git already
+runs only through the chokepoint at `strict`, with config-defined hooks disabled by name and
+`core.hooksPath` and `core.fsmonitor` overridden, and it takes no binary; the git it runs is
+the route's `git`, resolved inside the sandbox. `test_app_backend_sdk_git_checkout.py` pins
+the two verdicts equal on every case the route distinguishes.
 The tier reads and policy answers (level 22) are read-only and refuse-only.
 `configured_sandbox_mode` is the operator's `agent.sandbox` value, with the gateway's
 fallback on an unreadable config, and `effective_sandbox_mode` is that value clamped up to
@@ -11173,7 +11186,7 @@ method `ctx.verified_download`, which the pin tool counts at level 20 through it
 `_CONTEXT_SEAMS`. Level 22 is a fourth batch: `mkdirs_owner_only`,
 `owner_only_opener_for`, `prepare_owner_only_sqlite`, `read_json_or`, `open_lock_file`,
 `open_create_or_existing`, `stat_owned_by_current_user`, `awake_now`, `node_bin_dirs`,
-`find_node_tool`, `isolated_python_argv`, `reap_stale_tmp_packs`,
+`find_node_tool`, `isolated_python_argv`, `reap_stale_tmp_packs`, `checkout_filter_reason`,
 `configured_sandbox_mode`, `effective_sandbox_mode`, `publish_denied_reason`,
 `gitlab_hosts`, `contains_credential_finding`, `sanitize_json_values`, `JobError`,
 `UnknownJobKind` and `SpawnError`, plus the context members `ctx.skills_dir`,
@@ -11218,12 +11231,11 @@ exists, `POST /api/notifications/push` with the app token on a channel the manif
 declares, attributed to the app and rate limited per app; a context call that delivered
 without the declared channel and the rate limit would widen what an app can post, and the
 by-reference form needs that handler's checks moved into a callable owner first.
-The git checkout refusal
-(`platform.update_governance.repo_exec_driver_reason` and
-`nested_repo_exec_driver_reason`, and the dashboard's `_checkout_filter`): each probe runs
-git in the caller's process, outside the OS sandbox, with a binary the caller may name,
-which is the shape the level-17 git-hook names declined to offer; it needs a sandboxed
-probe through the same chokepoint as `git_hook_disable_args`. A "path is under the agent
+`platform.update_governance.repo_exec_driver_reason` and
+`nested_repo_exec_driver_reason`: each runs git in the caller's process, outside the OS
+sandbox, with a binary the caller may name, which the level-17 git-hook names declined to
+offer and the level-22 ruling forbids; the checkout refusal ships instead as
+`checkout_filter_reason`, the worktree route's own sandboxed check. A "path is under the agent
 scratch root" predicate: no core owner exists to delegate to, and `agent_scratch.scratch_root`
 itself names a directory outside the app's own data, which the uploads root above shows
 is not a path to hand out.
@@ -11244,7 +11256,8 @@ Writers: `apps/backend_sdk/__init__.py`, `apps/backend_sdk/paths.py`,
 `apps/backend_sdk/process.py`, `apps/backend_sdk/urls.py`, `apps/backend_sdk/media.py`,
 `apps/backend_sdk/pinned.py`, `apps/backend_sdk/content.py`,
 `apps/backend_sdk/git_hooks.py`, `apps/backend_sdk/tools.py`,
-`apps/backend_sdk/git_packs.py`, `apps/backend_sdk/host_policy.py`,
+`apps/backend_sdk/git_packs.py`, `apps/backend_sdk/git_checkout.py`,
+`apps/backend_sdk/host_policy.py`,
 `apps/backend_sdk/download.py`, `apps/download_sdk.py`, `apps/audit_sdk.py`
 (`record_or_raise`, `METHOD_LEVELS`), `apps/context.py` (the gateway-named
 `ctx.audit`, `ctx.verified_download`, `ctx.skills_dir`, `ctx.is_restricted_session`,
@@ -11260,6 +11273,7 @@ Pinned by `test/test_app_backend_sdk.py`, `test/test_app_backend_sdk_file_gate.p
 `test/test_app_backend_sdk_tools.py`, `test/test_app_backend_sdk_hidden_dirs.py`,
 `test/test_app_backend_sdk_download.py`, `test/test_app_backend_sdk_file_helpers.py`,
 `test/test_app_backend_sdk_runtime_helpers.py`, `test/test_app_backend_sdk_predicates.py`,
+`test/test_app_backend_sdk_git_checkout.py`,
 `test/test_app_context_skills_and_session.py`, `test/test_app_context_refresh_agents.py`,
 `test/test_audit_sdk.py` and
 `test/test_builtin_adoption_pins.py`.
