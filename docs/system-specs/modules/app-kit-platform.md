@@ -10795,8 +10795,10 @@ that wants one helper does not pay for the security stack.
 | Git hooks (level 17) | `git_hook_disable_args(cwd, *, mode, env)`, `git_hook_disable_args_async(cwd, *, mode, env)`, `GitHookScanError` | `git_config_hooks.config_hook_disable_args_sandboxed` and its `_async` form, with `sandbox.sandboxed_spawn_argv` as the spawner; `git_config_hooks.ConfigHookScanError` |
 | Process and locks | `IS_WINDOWS`, `IS_MACOS`, `IS_LINUX`, `IS_POSIX`, `kill_and_reap`, `is_link_or_junction`, `first_linked_ancestor`, `rmtree_force`, `file_lock` | the `platform_compat` names of the same spelling |
 | Process and locks (level 18) | `address_covers_loopback(address)` | `platform_compat.address_covers_loopback` |
-| Process and locks (level 22) | `open_lock_file(path, *, create)`, `open_create_or_existing(path, flags, mode, *, dir_fd)`, `stat_owned_by_current_user(st)` | the `platform_compat` names of the same spelling |
+| Process and locks (level 22) | `open_lock_file(path, *, create)`, `open_create_or_existing(path, flags, mode, *, dir_fd)`, `stat_owned_by_current_user(st)`, `awake_now()` | the `platform_compat` names of the same spelling |
 | Host tools (level 18) | `trusted_git_bin()`, `trusted_system_bin(name)`, `uv_executable()`, `nvm_version_bin_dirs()`, `agent_template_host_values()` | `platform_compat.trusted_git_bin` and `trusted_system_bin`; `env.resolve_uv`; `env.nvm_version_bin_dirs`; `apps.agent_template_values.host_values` |
+| Host tools (level 22) | `node_bin_dirs()`, `find_node_tool(name, base_path)`, `isolated_python_argv(*args, executable, force_isolation)` | `env.node_bin_dirs`, `env.find_node_tool`, `platform_compat.isolated_python_argv` |
+| Git upkeep (level 22) | `reap_stale_tmp_packs(clone)` | `git_tmp_packs.reap_stale_tmp_packs` with its own `TMP_PACK_MAX_AGE_S` |
 | Verified download (level 20) | `verified_download(url, dest, *, sha256, size)`, `VerifiedDownloadError`; `ctx.verified_download(...)` in-process | `apps.download_sdk.download_into`: `asset_downloader.download_to` with its default redirect policy and an `_OwnFiles` target folder, reached through a `platform_compat.pinned_directory` chain from the filesystem root and held under one `platform_compat.file_lock` per folder |
 | Outbound URLs (level 14) | `vet_public_url(url)`, `UrlRejectedError`, `address_is_not_public(address)` | `link_unfurl.vet_unfurl_url`, `link_unfurl.UnfurlRejected`, `link_unfurl.address_is_not_public` |
 | Media type (level 14) | `sniff_raster_mime(head)`, `RASTER_SNIFF_BYTES` | `messaging.raster.sniff_raster_mime`, `messaging.raster.SNIFF_BYTES` |
@@ -10869,6 +10871,15 @@ without truncating it, through `open_create_or_existing`, the exclusive-create-t
 that keeps two racing creators on one inode. `stat_owned_by_current_user` answers about
 a stat result the caller already holds, and `read_json_or` is the tolerant read whose
 one warning names the exception class and the caller's label, never the path or bytes.
+`node_bin_dirs` and `find_node_tool` (level 22) are the gateway's own Node search, the
+version managers and the folder its Node setup recorded, answered as paths;
+`isolated_python_argv` builds the argv the gateway gives its own Python children (`-s`, so
+the user's site directory cannot shadow an import) and starts nothing; `awake_now` reads
+the clock that stands still while the host sleeps. `reap_stale_tmp_packs` removes only a
+regular `tmp_pack_*` file older than the gateway's own threshold from the object store of
+a clone the caller names. The threshold is not a parameter, because a shorter one could
+remove a pack a live fetch is still writing; every file it removes is one the calling
+process could remove itself.
 
 **Verified download** (level 20). `verified_download(url, dest, *, sha256, size)` in a
 spawned backend and `ctx.verified_download(...)` in-process are one call,
@@ -11164,7 +11175,7 @@ Writers: `apps/backend_sdk/__init__.py`, `apps/backend_sdk/paths.py`,
 `apps/backend_sdk/process.py`, `apps/backend_sdk/urls.py`, `apps/backend_sdk/media.py`,
 `apps/backend_sdk/pinned.py`, `apps/backend_sdk/content.py`,
 `apps/backend_sdk/git_hooks.py`, `apps/backend_sdk/tools.py`,
-`apps/backend_sdk/download.py`, `apps/download_sdk.py`, `apps/audit_sdk.py`
+`apps/backend_sdk/git_packs.py`, `apps/backend_sdk/download.py`, `apps/download_sdk.py`, `apps/audit_sdk.py`
 (`record_or_raise`, `METHOD_LEVELS`), `apps/context.py` (the gateway-named
 `ctx.audit`, `ctx.verified_download`), `apps/agent_template_values.py` (`host_values`),
 `apps/app_sdk_level.py`, `website/src/app-sdk/sdkLevel.ts`,
@@ -11176,7 +11187,8 @@ Pinned by `test/test_app_backend_sdk.py`, `test/test_app_backend_sdk_file_gate.p
 `test/test_app_backend_sdk_git_hooks.py`, `test/test_app_backend_sdk_output_cap.py`,
 `test/test_app_backend_sdk_tools.py`, `test/test_app_backend_sdk_hidden_dirs.py`,
 `test/test_app_backend_sdk_download.py`, `test/test_app_backend_sdk_file_helpers.py`,
-`test/test_audit_sdk.py` and `test/test_builtin_adoption_pins.py`.
+`test/test_app_backend_sdk_runtime_helpers.py`, `test/test_audit_sdk.py` and
+`test/test_builtin_adoption_pins.py`.
 App authors: `docs/app-kit/api-reference.md` § Backend SDK.
 
 ## 41. App-owned chat slots (seam level 7)
