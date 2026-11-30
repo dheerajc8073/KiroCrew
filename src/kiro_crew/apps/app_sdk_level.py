@@ -60,6 +60,10 @@ Level 20 adds the verified download: ``ctx.verified_download`` in-process and th
 backend SDK's ``verified_download`` and ``VerifiedDownloadError`` in a spawned backend.
 One https file, pinned by its sha256 and exact size, into the app's own data
 directory, with one fetch per destination folder at a time.
+
+Level 21 adds a ``permissions.api`` entry whose inner ``*`` part stands for one path
+segment: ``/api/crons/*/enable`` reaches that one route of each job, and the SDK's
+scoped client matches it the same way.
 """
 
-APP_SDK_LEVEL = 20
+APP_SDK_LEVEL = 21

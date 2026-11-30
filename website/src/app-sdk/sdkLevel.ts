@@ -43,5 +43,8 @@
  *
  * Level 20 adds the backend's verified download (`ctx.verified_download` and the
  * backend SDK's `verified_download`); the dashboard gains nothing at that level.
+ *
+ * Level 21 adds a `permissions.api` entry whose inner `*` part stands for one path
+ * segment, matched the same way by the scoped client.
  */
-export const APP_SDK_LEVEL = 20
+export const APP_SDK_LEVEL = 21

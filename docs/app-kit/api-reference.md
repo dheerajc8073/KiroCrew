@@ -95,7 +95,11 @@ The path matcher uses the backend's declared-pattern semantics: `/api/example`
 matches itself and slash-delimited children; `/api/example/*` also includes the
 base path; `/api/example*` includes any string prefix match; `=/api/example`
 matches that one path and no child, and reads no wildcard (seam level 7: an older
-host matches such an entry to nothing, so the request is refused there). Blank
+host matches such an entry to nothing, so the request is refused there); a `*` part
+before the entry's last part stands for exactly one non-empty segment, so
+`/api/crons/*/enable` admits `/api/crons/<id>/enable` and refuses `/api/crons/<id>`
+and `/api/crons/<id>/run` (seam level 21: an older host reads that `*` as a literal,
+so the request is refused there). Blank
 entries match nothing, surrounding whitespace is stripped, and request paths are
 normalized before matching. A bare trailing slash is literal, not shorthand for `/*`.
 
@@ -2849,7 +2853,9 @@ its outbound URL check (`vet_public_url`, `UrlRejectedError` and
 with [`runRecipe`](#browser-recipes) and the marker protocol's `isStatusRow`, and level 18 adds the backend SDK's trusted tool
 lookups, host agent-template values, `address_covers_loopback` and `extra_hidden_dirs` on
 its spawns, and level 20 adds the [verified download](#verified-download-ctxverified_download)
-(`ctx.verified_download` and the backend SDK's `verified_download`); each level includes
+(`ctx.verified_download` and the backend SDK's `verified_download`), and level 21 adds the
+`permissions.api` entry whose inner `*` part stands for one path segment (see the path
+matcher above); each level includes
 every level below it. Several seams
 share level 7, three share level 8, level 10 is shared by the seams of the batch it
 opens, and levels 14, 17 and 18 by the backend SDK names of their batches, so an app that needs one
