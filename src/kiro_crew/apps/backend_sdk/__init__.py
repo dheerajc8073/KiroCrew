@@ -61,7 +61,11 @@ if TYPE_CHECKING:
         atomic_write,
         canonical_file_path,
         ensure_owner_only_dir,
+        mkdirs_owner_only,
+        owner_only_opener_for,
+        prepare_owner_only_sqlite,
         read_bytes_nofollow,
+        read_json_or,
     )
     from kiro_crew.apps.backend_sdk.git_hooks import (  # noqa: F401
         GitHookScanError,
@@ -92,7 +96,10 @@ if TYPE_CHECKING:
         first_linked_ancestor,
         is_link_or_junction,
         kill_and_reap,
+        open_create_or_existing,
+        open_lock_file,
         rmtree_force,
+        stat_owned_by_current_user,
     )
     from kiro_crew.apps.backend_sdk.redaction import ScrubResult, scrub_outbound  # noqa: F401
     from kiro_crew.apps.backend_sdk.spawn import (  # noqa: F401
@@ -135,7 +142,11 @@ _LAZY_EXPORTS: dict[str, str] = {
     "atomic_write": "files",
     "canonical_file_path": "files",
     "ensure_owner_only_dir": "files",
+    "mkdirs_owner_only": "files",
+    "owner_only_opener_for": "files",
+    "prepare_owner_only_sqlite": "files",
     "read_bytes_nofollow": "files",
+    "read_json_or": "files",
     "GitHookScanError": "git_hooks",
     "git_hook_disable_args": "git_hooks",
     "git_hook_disable_args_async": "git_hooks",
@@ -159,7 +170,10 @@ _LAZY_EXPORTS: dict[str, str] = {
     "first_linked_ancestor": "process",
     "is_link_or_junction": "process",
     "kill_and_reap": "process",
+    "open_create_or_existing": "process",
+    "open_lock_file": "process",
     "rmtree_force": "process",
+    "stat_owned_by_current_user": "process",
     "ScrubResult": "redaction",
     "scrub_outbound": "redaction",
     "OutputLimitExceeded": "spawn",
@@ -213,6 +227,13 @@ _EXPORT_LEVELS: dict[str, int] = {
     "uv_executable": 18,
     "VerifiedDownloadError": 20,
     "verified_download": 20,
+    "mkdirs_owner_only": 22,
+    "owner_only_opener_for": 22,
+    "prepare_owner_only_sqlite": 22,
+    "read_json_or": 22,
+    "open_create_or_existing": 22,
+    "open_lock_file": 22,
+    "stat_owned_by_current_user": 22,
 }
 
 #: Keyword -> the App Kit seam level that publishes it, for a keyword added to a name
