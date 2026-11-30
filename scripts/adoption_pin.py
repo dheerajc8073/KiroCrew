@@ -92,6 +92,8 @@ _CONTEXT_SEAMS = {
     "chat_slots": 7,
     "webhook_source": 7,
     "verified_download": 20,
+    "skills_dir": 22,
+    "is_restricted_session": 22,
 }
 
 #: A receiver whose last name says it is the app's context (``ctx``, ``self._ctx``,
